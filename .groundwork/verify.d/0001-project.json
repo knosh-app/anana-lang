@@ -13,8 +13,8 @@
     },
     "build": {
       "command": "bun run build",
-      "expect": "The public LSP, extension, and embedded server bundle for Node",
-      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", "scripts/build.ts", "package.json", "bun.lock"]
+      "expect": "All four public packages, including the extension's embedded server, bundle for Node",
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", "packages/lint/**", "packages/fmt/**", "packages/cli/**", "scripts/build.ts", "scripts/public-packages.ts", "package.json", "bun.lock"]
     }
   }
 }

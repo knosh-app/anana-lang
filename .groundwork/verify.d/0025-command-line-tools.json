@@ -1,0 +1,44 @@
+{
+  "checks": {
+    "build-cli": {
+      "command": "bun run build lint fmt",
+      "expect": "Lint and format bundle to executable Node-compatible cli.cjs files with private code and dependency notices included",
+      "paths": ["packages/lint/**", "packages/fmt/**", "packages/cli/**", "packages/language/**", "packages/lsp/src/workspace.ts", "scripts/build.ts", "scripts/public-packages.ts", "bun.lock"]
+    },
+    "cli-journey": {
+      "command": "bun packages/cli/scripts/check.ts",
+      "expect": "The Node CLI bundles satisfy project/config isolation, stable diagnostics, warning limits, target discovery, safe formatting, stdin context, and usage/configuration error assertions",
+      "kind": "workflow",
+      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/language/**", "packages/lsp/src/workspace.ts"],
+      "covers": ["command-line-contracts"],
+      "artifacts": ["cli-journey.json"]
+    },
+    "pack-cli": {
+      "command": "bun run pack lint fmt",
+      "expect": "npm creates the lint and format tarballs from their existing built files",
+      "paths": ["packages/lint/**", "packages/fmt/**", "scripts/pack.ts", "scripts/public-packages.ts", "scripts/check-version.ts", "package.json"]
+    },
+    "packed-cli-consumer": {
+      "command": "bun run check:packages lint fmt",
+      "expect": "Installed Node CLI binaries handle diagnostic errors and warnings, optional JSON configuration, default/check/write formatting, and formatted-stdin linting",
+      "kind": "workflow",
+      "paths": ["packages/lint/**", "packages/fmt/**", "packages/cli/**", "packages/language/**", "packages/lsp/src/workspace.ts", ".groundwork/scripts/check-cli-consumers.ts", ".groundwork/scripts/check-packages.ts"],
+      "covers": ["packed-command-line-tools"],
+      "artifacts": ["npm-install.log", "cli-journey.json", "summary.json"]
+    }
+  },
+  "behaviours": {
+    "command-line-contracts": {
+      "description": "AnanaScript CLI selection, project context, diagnostics, safe formatting, stdin, and error contracts work through their Node executables",
+      "entry": "bun packages/cli/scripts/check.ts after bundle build",
+      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/lsp/src/workspace.ts"],
+      "guide": ".groundwork/guides/distribution.md#cli-contract-journey"
+    },
+    "packed-command-line-tools": {
+      "description": "The published lint and format binaries run under Node with compiler diagnostics, existing formatting, stdin, and JSON configuration",
+      "entry": "Installed anana-lint and anana-fmt executables from isolated npm tarball installation",
+      "paths": ["packages/lint/**", "packages/fmt/**", "packages/cli/**"],
+      "guide": ".groundwork/guides/distribution.md#packed-command-line-tools"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@anana/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": "./src/index.ts",
+  "devDependencies": {
+    "@anana/language": "workspace:*",
+    "@types/picomatch": "4.0.3",
+    "picomatch": "4.0.7"
+  }
+}

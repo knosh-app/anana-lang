@@ -2,12 +2,10 @@ import { chmod, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:f
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type BuildOptions, type Metafile } from 'esbuild';
+import { selectPublicPackages } from './public-packages';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const target = process.argv[2] ?? 'all';
-if (!['all', 'lsp', 'vscode'].includes(target)) {
-  throw new Error('Usage: bun scripts/build.ts [lsp|vscode]');
-}
+const packages = selectPublicPackages(process.argv.slice(2));
 
 const options = {
   absWorkingDir: root,
@@ -71,32 +69,29 @@ async function prepare(directory: string) {
   await copyFile(resolve(root, 'LICENSE'), resolve(output, 'LICENSE'));
 }
 
-async function buildServer(outfile: string) {
+async function buildExecutable(entrypoint: string, outfile: string) {
   const result = await build({
     ...options,
-    entryPoints: ['packages/lsp/src/server.ts'],
+    entryPoints: [entrypoint],
     outfile,
   });
   await chmod(resolve(root, outfile), 0o755);
   return result.metafile;
 }
 
-if (target === 'all' || target === 'lsp') {
-  await prepare('packages/lsp/dist');
-  const server = await buildServer('packages/lsp/dist/server.cjs');
-  await writeThirdPartyNotices('packages/lsp/dist', [server]);
-}
-
-if (target === 'all' || target === 'vscode') {
-  await prepare('packages/vscode/dist');
-  const [extension, server] = await Promise.all([
-    build({
-      ...options,
-      entryPoints: ['packages/vscode/src/extension.ts'],
-      outfile: 'packages/vscode/dist/extension.cjs',
-      external: ['vscode'],
-    }),
-    buildServer('packages/vscode/dist/server.cjs'),
-  ]);
-  await writeThirdPartyNotices('packages/vscode/dist', [extension.metafile, server]);
+for (const pkg of packages) {
+  const directory = `packages/${pkg.id}/dist`;
+  const entrypoint = `packages/${pkg.id}/src/${pkg.entry}.ts`;
+  const outfile = `${directory}/${pkg.entry}.cjs`;
+  await prepare(directory);
+  if (pkg.id === 'vscode') {
+    const [extension, server] = await Promise.all([
+      build({ ...options, entryPoints: [entrypoint], outfile, external: ['vscode'] }),
+      buildExecutable('packages/lsp/src/server.ts', `${directory}/server.cjs`),
+    ]);
+    await writeThirdPartyNotices(directory, [extension.metafile, server]);
+    continue;
+  }
+  const executable = await buildExecutable(entrypoint, outfile);
+  await writeThirdPartyNotices(directory, [executable]);
 }

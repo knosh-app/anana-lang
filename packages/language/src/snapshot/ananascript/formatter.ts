@@ -157,10 +157,19 @@ function printOperand(node: Expression, minimum: number, indent: number): string
   return precedence(node) < minimum ? `(${text})` : text;
 }
 
+/** Use only escapes understood by parser.ts; other control characters remain literal. */
+function quoteText(value: string): string {
+  const escapes: Record<string, string> = {
+    '"': '\\"', '\\': '\\\\', '\b': '\\b', '\f': '\\f',
+    '\n': '\\n', '\r': '\\r', '\t': '\\t', '{': '{{', '}': '}}',
+  };
+  return `"${value.replace(/["\\\b\f\n\r\t{}]/g, (character) => escapes[character]!)}"`;
+}
+
 function printExpr(node: Expression, indent = 0): string {
   switch (node.kind) {
     case 'import':
-      return `@import(${JSON.stringify(node.specifier.replace(/\{/g, '{{').replace(/\}/g, '}}'))})`;
+      return `@import(${quoteText(node.specifier)})`;
     case 'element': {
       const tag = node.tag ?? '';
       const attributes = node.attributes.map((attribute) => {
@@ -176,14 +185,14 @@ function printExpr(node: Expression, indent = 0): string {
       });
       const head = `<${tag}${attributes.length ? ` ${attributes.join(' ')}` : ''}`;
       if (!node.children.length && node.tag) return `${head} />`;
-      const textOnly = node.children.every((child) => child.kind === 'markup_text');
+      const inlineText = node.children.some((child) => child.kind === 'markup_text' && child.text.length > 0);
       const children = node.children.map((child) => {
         if (child.kind === 'markup_text')
           return child.text.replace(/\{/g, '{{').replace(/\}/g, '}}');
         if (child.kind === 'element') return printExpr(child, indent + 1);
         return `{${printExpr(child, indent + 1)}}`;
       });
-      if (textOnly) return `${head}>${children.join('')}</${tag}>`;
+      if (inlineText) return `${head}>${children.join('')}</${tag}>`;
       const pad = '  '.repeat(indent + 1);
       return `${head}>\n${children.map((child) => `${pad}${child}`).join('\n')}\n${'  '.repeat(indent)}</${tag}>`;
     }
@@ -191,7 +200,7 @@ function printExpr(node: Expression, indent = 0): string {
       if (node.format === 'empty' || node.value === null) return 'empty';
       if (node.format === 'time') return String(node.value);
       if (typeof node.value === 'string' && node.format !== 'number')
-        return JSON.stringify(node.value.replace(/\{/g, '{{').replace(/\}/g, '}}'));
+        return quoteText(node.value);
       return String(node.value);
     case 'variable':
       return node.name === '.' ? '.' : node.name;

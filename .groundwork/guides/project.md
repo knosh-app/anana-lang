@@ -1,6 +1,6 @@
 # Project context
 
-This repository contains AnanaScript and Formula specifications, a private semantic engine, a Node language server, and a VS Code extension. It has no application UI or app server.
+This repository contains AnanaScript and Formula specifications, private semantic/CLI workspaces, a Node language server, a VS Code extension, and AnanaScript lint/format commands. It has no application UI or app server.
 
 ## Setup and ownership
 
@@ -8,6 +8,7 @@ This repository contains AnanaScript and Formula specifications, a private seman
 - Run published code with Node.js 22 or later. Development tooling may use Bun.
 - `packages/spec` owns the written language contract. `packages/language` owns parser, semantic analysis, and evaluation behaviour.
 - `packages/lsp` owns protocol handling. `packages/vscode` owns extension activation, language configuration, TextMate grammars, and VSIX staging.
+- `packages/lint` and `packages/fmt` own the public AnanaScript commands. Private `packages/cli` owns shared target selection and optional JSON configuration.
 - Root scripts bundle and pack artifacts. Root CI and release workflows use those same commands.
 - Preserve sibling Anana and marketplace repositories and all running app environments. No migrations or app runtime changes are part of this repository.
 
@@ -23,3 +24,4 @@ The full specifications require a source-backed review of syntax, semantics, bui
 
 - [Snapshot compatibility and reuse](../decisions/snapshot-compatibility.md)
 - [Distribution packaging](../decisions/distribution-packaging.md)
+- [Command-line tools](../decisions/command-line-tools.md)

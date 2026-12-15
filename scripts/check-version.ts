@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publicPackages } from './public-packages';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const rootManifest = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
@@ -9,7 +10,7 @@ if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v
   throw new Error(`Invalid release version: ${version}`);
 }
 
-for (const name of ['lsp', 'vscode']) {
+for (const { id: name } of publicPackages) {
   const path = `packages/${name}/package.json`;
   const manifest = JSON.parse(await readFile(resolve(root, path), 'utf8'));
   if (manifest.name !== `@knosh/anana-${name}` || manifest.version !== version) {

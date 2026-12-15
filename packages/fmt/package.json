@@ -1,0 +1,16 @@
+{
+  "name": "@knosh/anana-fmt",
+  "version": "0.1.0",
+  "description": "Comment-preserving formatting for AnanaScript projects",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "anana-fmt": "dist/cli.cjs" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.0.0" },
+  "repository": { "type": "git", "url": "git+https://github.com/knosh-app/anana-lang.git", "directory": "packages/fmt" },
+  "publishConfig": { "access": "public" },
+  "devDependencies": {
+    "@anana/cli": "workspace:*",
+    "@anana/language": "workspace:*"
+  }
+}

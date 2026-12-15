@@ -43,7 +43,7 @@ export class Workspace {
   private readonly watchers = new Map<string, { handle: FSWatcher; recursive: boolean }>();
   private readonly standaloneOwners = new Map<string, string>();
   private roots: string[] = [];
-  constructor(private readonly changed: () => void, private readonly report: (message: string) => void) {}
+  constructor(private readonly changed: () => void, private readonly report: (message: string) => void, private readonly options: { watch?: boolean } = {}) {}
 
   configure(uris: string[]) {
     this.roots = uris.flatMap((uri) => { const path = filePath(uri); return path ? [path] : []; });
@@ -260,6 +260,7 @@ export class Workspace {
     } catch (error) { this.report(`Cannot scan ${directory}: ${String(error)}`); }
   }
   private watch(root: string, recursive = true) {
+    if (this.options.watch === false) return;
     const existing = this.watchers.get(root);
     if (existing?.recursive || (existing && !recursive)) return;
     if ([...this.watchers].some(([path, watcher]) => watcher.recursive && inside(path, root))) return;

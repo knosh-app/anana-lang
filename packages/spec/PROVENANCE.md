@@ -2,7 +2,7 @@
 
 ## Baseline
 
-- Anana source: [`knosh-app/anana` at `95fd2b70a89d2350c2996976ef7fa4b55d1a792d`](https://github.com/knosh-app/anana/tree/95fd2b70a89d2350c2996976ef7fa4b55d1a792d).
+- Anana source: [`knosh-app/anana` at `d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a`](https://github.com/knosh-app/anana/tree/d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a).
 - Marketplace examples: [`knosh-app/anana-marketplace` at `28ef735e4f4d74167503ef5f2bacbcc7a7961b06`](https://github.com/knosh-app/anana-marketplace/tree/28ef735e4f4d74167503ef5f2bacbcc7a7961b06).
 - Specification package: `@anana/spec` version `0.1.0`.
 - Script language identifier: `ananascript-2`. Scene catalogue identifier: `2.0.0`. Native API additions retain their `1.1.0` introduction metadata. These identifiers have different purposes.
@@ -34,9 +34,9 @@ Paths below are relative to the baseline Anana repository. The specification is 
 
 Source links:
 
-- [Current script implementation](https://github.com/knosh-app/anana/tree/95fd2b70a89d2350c2996976ef7fa4b55d1a792d/src/shared/ananascript)
-- [Formula implementation](https://github.com/knosh-app/anana/blob/95fd2b70a89d2350c2996976ef7fa4b55d1a792d/src/shared/formulas.ts)
-- [Module decision](https://github.com/knosh-app/anana/blob/95fd2b70a89d2350c2996976ef7fa4b55d1a792d/.groundwork/decisions/ananascript-modules.md)
+- [Current script implementation](https://github.com/knosh-app/anana/tree/d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a/src/shared/ananascript)
+- [Formula implementation](https://github.com/knosh-app/anana/blob/d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a/src/shared/formulas.ts)
+- [Module decision](https://github.com/knosh-app/anana/blob/d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a/.groundwork/decisions/ananascript-modules.md)
 
 The earlier `docs/ananascript/DESIGN.md`, initial grammar, and Forma documents describe replaced designs. The grammar in this workspace is newly closed against the current parser; it is not a copy of the incomplete historical EBNF.
 

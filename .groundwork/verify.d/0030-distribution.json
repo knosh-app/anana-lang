@@ -2,16 +2,16 @@
   "checks": {
     "pack": {
       "command": "bun run pack",
-      "expect": "npm creates both public tarballs and the extension packager creates the VSIX",
-      "paths": ["packages/lsp/**", "packages/vscode/**", "scripts/pack.ts", "package.json", "LICENSE"]
+      "expect": "npm creates all four public tarballs and the extension packager creates the VSIX",
+      "paths": ["packages/lsp/**", "packages/vscode/**", "packages/lint/**", "packages/fmt/**", "scripts/pack.ts", "scripts/public-packages.ts", "package.json", "LICENSE"]
     },
     "packed-node-consumer": {
       "command": "bun run check:packages",
-      "expect": "Both exact npm tarballs install offline, the installed extension contains a correctly staged VSIX, and both bundled LSP servers initialize under Node",
+      "expect": "All four exact npm tarballs install offline, the extension contains a correctly staged VSIX, both LSP servers initialize, and the lint/format binaries pass their Node journeys",
       "kind": "workflow",
-      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", "scripts/build.ts", "scripts/pack.ts", ".groundwork/scripts/check-packages.ts"],
-      "covers": ["packed-node-runtime", "bundled-vsix"],
-      "artifacts": ["npm-install.log", "vsix-contents.json", "installed-lsp.json", "embedded-lsp.json", "summary.json"]
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", "packages/lint/**", "packages/fmt/**", "packages/cli/**", "scripts/build.ts", "scripts/pack.ts", "scripts/public-packages.ts", ".groundwork/scripts/check-packages.ts", ".groundwork/scripts/check-cli-consumers.ts"],
+      "covers": ["packed-node-runtime", "bundled-vsix", "packed-command-line-tools"],
+      "artifacts": ["npm-install.log", "vsix-contents.json", "installed-lsp.json", "embedded-lsp.json", "cli-journey.json", "summary.json"]
     }
   },
   "behaviours": {

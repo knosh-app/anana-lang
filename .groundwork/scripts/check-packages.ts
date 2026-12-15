@@ -3,8 +3,11 @@ import { spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectPublicPackages } from '../../scripts/public-packages';
+import { checkCLIConsumers } from './check-cli-consumers';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const packages = selectPublicPackages(process.argv.slice(2));
 const evidence = process.env.GROUNDWORK_EVIDENCE_DIR ?? resolve(root, 'artifacts/package-check');
 await mkdir(evidence, { recursive: true });
 await mkdir(resolve(root, '.groundwork/tmp'), { recursive: true });
@@ -130,28 +133,35 @@ async function initializeServer(label: string, command: string[]) {
 
 try {
   await writeFile(join(consumer, 'package.json'), JSON.stringify({ name: 'anana-consumer-check', private: true }));
-  const tarballs = ['lsp', 'vscode'].map(name => resolve(root, `artifacts/knosh-anana-${name}-${version}.tgz`));
+  const tarballs = packages.map(pkg => resolve(root, `artifacts/knosh-anana-${pkg.id}-${version}.tgz`));
   const output = run(['npm', 'install', ...tarballs, '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false'], consumer);
   await writeFile(join(evidence, 'npm-install.log'), output);
 
-  const lspDirectory = join(consumer, 'node_modules/@knosh/anana-lsp');
-  const extensionDirectory = join(consumer, 'node_modules/@knosh/anana-vscode');
-  const extension = JSON.parse(await readFile(join(extensionDirectory, 'package.json'), 'utf8'));
-  assert.equal(extension.name, '@knosh/anana-vscode');
-  assert.equal(extension.version, version);
-  run(['node', '--check', resolve(extensionDirectory, extension.main)], consumer);
-  await checkBundledVsix(extensionDirectory);
-  const lsp = JSON.parse(await readFile(join(lspDirectory, 'package.json'), 'utf8'));
-  assert.equal(lsp.version, version);
+  for (const pkg of packages) {
+    const directory = join(consumer, 'node_modules/@knosh', `anana-${pkg.id}`);
+    const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+    assert.equal(manifest.name, `@knosh/anana-${pkg.id}`);
+    assert.equal(manifest.version, version);
+    if (pkg.id === 'vscode') {
+      run(['node', '--check', resolve(directory, manifest.main)], consumer);
+      await checkBundledVsix(directory);
+    }
+  }
+  await checkCLIConsumers(consumer, packages, evidence);
 
-  const results = await Promise.allSettled([
-    initializeServer('installed-lsp', [join(consumer, 'node_modules/.bin/anana-lsp'), '--stdio']),
-    initializeServer('embedded-lsp', ['node', join(extensionDirectory, 'dist/server.cjs'), '--stdio']),
-  ]);
+  const servers: Promise<string>[] = [];
+  if (packages.some(pkg => pkg.id === 'lsp')) {
+    servers.push(initializeServer('installed-lsp', [join(consumer, 'node_modules/.bin/anana-lsp'), '--stdio']));
+  }
+  if (packages.some(pkg => pkg.id === 'vscode')) {
+    servers.push(initializeServer('embedded-lsp', ['node', join(consumer, 'node_modules/@knosh/anana-vscode/dist/server.cjs'), '--stdio']));
+  }
+  const results = await Promise.allSettled(servers);
   const failures = results.filter(result => result.status === 'rejected');
   assert.equal(failures.length, 0, failures.map(result => String(result.reason)).join('\n'));
-  await writeFile(join(evidence, 'summary.json'), JSON.stringify({ version, results, extensionMain: extension.main }, null, 2));
-  console.log(`Installed both ${version} npm tarballs offline; verified the bundled VSIX and both Node LSP handshakes.`);
+  const selected = packages.map(pkg => pkg.id);
+  await writeFile(join(evidence, 'summary.json'), JSON.stringify({ version, packages: selected, results }, null, 2));
+  console.log(`Installed and exercised ${selected.join(', ')} ${version} npm tarballs offline under Node.`);
 } finally {
   await rm(consumer, { recursive: true, force: true });
 }

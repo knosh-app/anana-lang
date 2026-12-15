@@ -22,7 +22,8 @@ if (process.argv.includes('--verify')) {
 const sourceRoot = resolve(process.argv.find((arg) => arg.startsWith('--source='))?.slice(9) ?? '../anana');
 const check = process.argv.includes('--check');
 const capture = process.argv.includes('--capture-patch');
-const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim();
+const requestedRevision = process.argv.find((arg) => arg.startsWith('--revision='))?.slice(11);
+const revision = execFileSync('git', ['rev-parse', requestedRevision ?? 'HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim();
 if (capture && JSON.parse(readFileSync(manifestPath, 'utf8')).revision !== revision) throw new Error('Capture local patches against the pinned upstream revision.');
 const entrypoints = {
   static: ['ananascript/language-service.ts', 'ananascript/formatter.ts', 'extensions.ts'],
@@ -67,7 +68,9 @@ function copy(file: string) {
   if (seen.has(file)) return;
   seen.add(file);
   const sourcePath = resolve(sourceRoot, 'src/shared', file);
-  const source = readFileSync(sourcePath, 'utf8');
+  const source = requestedRevision
+    ? execFileSync('git', ['show', `${revision}:src/shared/${file}`], { cwd: sourceRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+    : readFileSync(sourcePath, 'utf8');
   const { text, selection } = selected(file, source);
   const destination = `packages/language/src/snapshot/${file}`;
   const target = resolve(root, destination);

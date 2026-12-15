@@ -1,10 +1,12 @@
 import { access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectPublicPackages } from './public-packages';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
-const tarballs = ['lsp', 'vscode'].map(name => resolve(root, `artifacts/knosh-anana-${name}-${version}.tgz`));
+const packages = selectPublicPackages(process.argv.slice(2));
+const tarballs = packages.map(pkg => resolve(root, `artifacts/knosh-anana-${pkg.id}-${version}.tgz`));
 await Promise.all(tarballs.map(path => access(path)));
 
 for (const tarball of tarballs) {

@@ -2,7 +2,7 @@
 
 `@anana/language` is private. The public LSP bundles its static tooling entry point, `src/index.ts`.
 
-The engine snapshot comes from Anana commit `95fd2b70a89d2350c2996976ef7fa4b55d1a792d`. `provenance.json` records every original source path, its complete SHA-256 hash, extraction selections, base snapshot hashes, current snapshot hashes, and the authoring patch hash. The user approved MIT licensing for the extracted source and new code.
+The engine snapshot comes from Anana commit `d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a`. `provenance.json` records every original source path, its complete SHA-256 hash, extraction selections, base snapshot hashes, current snapshot hashes, and the authoring patch hash. The user approved MIT licensing for the extracted source and new code.
 
 ## Static dependency boundary
 
@@ -25,8 +25,9 @@ The extraction keeps portable fragments of extension validation, scene tree type
 - Type completions use intrinsic names and lexically imported/declared types.
 - Imported composite props resolve through the module graph.
 - Duplicate declarations remain recoverable for editor queries.
+- The printer retains mixed markup text boundaries and uses the language's supported text escapes.
 
-`src/project.ts` indexes these facts for navigation and rename. `src/formatting.ts` preserves comments. Neither changes runtime execution semantics. Built-ins retain metadata but have no source-editable definition. Structural field navigation follows declared type or inferred record identity; it does not merge unrelated records because their fields have the same spelling.
+`src/project.ts` indexes these facts for navigation and rename. `src/formatting.ts` strictly parses input and output and rejects a changed AST meaning with a located `ScriptError`. It preserves literal values, markup text, import specifiers, and declaration/statement order. Commented files use leading-indentation edits that retain comment content and multiline quoted values. Neither changes runtime execution semantics. Built-ins retain metadata but have no source-editable definition. Structural field navigation follows declared type or inferred record identity; it does not merge unrelated records because their fields have the same spelling.
 
 ## Update and drift checks
 
@@ -40,10 +41,10 @@ bun packages/language/scripts/sync.ts --verify
 bun packages/language/scripts/sync.ts --check --source=../anana
 
 # After intentional edits to extracted authoring code, capture the minimal patch.
-bun packages/language/scripts/sync.ts --capture-patch --source=../anana
+bun packages/language/scripts/sync.ts --capture-patch --source=../anana --revision=d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a
 
 # Explicit upstream update: extract the dependency closure and reapply the patch.
 bun packages/language/scripts/sync.ts --source=../anana
 ```
 
-Capture local snapshot changes against the pinned source before updating. An update fails if the authoring patch no longer applies. Review the upstream delta, resolve the patch against the new source, and rerun the semantic and LSP checks before recording compatibility with the new revision. New adapter files outside `src/snapshot/` remain ordinary source files.
+`--revision` reads committed blobs from Git, including when the upstream working tree has unrelated edits. Capture local snapshot changes against the pinned source before updating. An update fails if the authoring patch no longer applies. Review the upstream delta, resolve the patch against the new source, and rerun the semantic and LSP checks before recording compatibility with the new revision. New adapter files outside `src/snapshot/` remain ordinary source files.

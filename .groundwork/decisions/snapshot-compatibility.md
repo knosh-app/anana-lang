@@ -7,7 +7,13 @@
 
 Extract the existing Anana semantic implementation into the private `packages/language` workspace. Reuse its parser, semantic analyzer, formatter, metadata, and meaningful existing checks rather than creating a second language implementation. Resolve `@anana/language` to `packages/language/src/index.ts` during development and bundling.
 
-The first release is version 0.1.0. Compatibility describes a concrete source snapshot, including relevant source-file hashes, not every future Anana release. The upstream Git revision is `95fd2b70a89d2350c2996976ef7fa4b55d1a792d`. [The provenance manifest](../../packages/language/provenance.json) records source and extracted SHA-256 hashes for each file, plus fragment-selection notes where type-only host boundaries were removed. The language workspace owns subsequent snapshot and authoring changes.
+The first release is version 0.1.0. Compatibility describes a concrete source snapshot, including relevant source-file hashes, not every future Anana release. The current upstream Git revision is `d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a`. [The provenance manifest](../../packages/language/provenance.json) records upstream, base-extraction, and final snapshot SHA-256 hashes for 49 files, plus fragment-selection notes and the local authoring-patch hash. The language workspace owns subsequent snapshot and authoring changes.
+
+## Baseline succession
+
+The initial extraction used `95fd2b70a89d2350c2996976ef7fa4b55d1a792d`. Before the first public release, the owner requested the bounded advance to `d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a` so the tools include the application's newly exposed `nativeHostTypes.Connection`. The earlier baseline remains the provenance of the initial verification records.
+
+Local authoring changes and the safer formatter remain explicit in the recorded patch rather than being presented as upstream code. The formatter now uses strict parsing and a meaning-preservation guard, with fixes for markup text and string/control/line-ending preservation. The snapshot keeps separate static-tooling and isolated conformance-evaluator closures; its static barrel excludes the evaluator. Recording this source state is distinct from runtime verification, which is established by the affected checks and their saved evidence.
 
 Marketplace examples use baseline `28ef735e4f4d74167503ef5f2bacbcc7a7961b06`. Their `.ana` files provide real syntax fixtures. They do not define additional language semantics. AnanaScript project discovery uses the nearest valid extension manifest and the fixed `main.ana` entry.
 

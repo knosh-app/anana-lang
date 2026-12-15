@@ -76,6 +76,7 @@ const presentationBase = {
 export const nativeHostTypes: Record<string, ScriptType> = {
   WorkspaceRef: reference('WorkspaceRef', 'workspace'),
   TeamspaceRef: reference('TeamspaceRef', 'teamspace'),
+  Connection: reference('Connection', 'connection'),
   PersonRef: reference('PersonRef', 'person'),
   CalendarEventRef: reference('CalendarEventRef', 'calendar_event', {
     workspace: t('WorkspaceRef'),

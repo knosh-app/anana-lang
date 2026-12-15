@@ -26,6 +26,7 @@ jobs:
       - run: bun run build
       - run: bun packages/language/scripts/sync.ts --verify
       - run: bun test packages
+      - run: bun packages/cli/scripts/check.ts
       - run: bun packages/lsp/scripts/stdio-check.ts
       - run: bun run --cwd packages/spec check
       - run: bun run pack

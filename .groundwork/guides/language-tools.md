@@ -16,7 +16,7 @@ Entry: `SemanticProject`, `analyzeDocument`, and `formatDocument` from `packages
 - Shadowed locals, named arguments, type fields, record fields, import aliases, and annotations resolve to the expected declarations.
 - Imported diagnostics retain their source path and UTF-16 offsets.
 - Incomplete sources provide inferred-property, import, and scene-property completions, plus hover and signature help.
-- Formatting preserves comments and produces valid source.
+- Formatting preserves comments, CRLF and multiline string values, supported escapes, and mixed markup text boundaries; it rejects syntax recovery and remains idempotent.
 
 These are authoring checks against the extracted engine. They do not execute the full Anana application or establish every language semantic rule. Review [snapshot provenance](../../packages/language/provenance.json) and [the compatibility decision](../decisions/snapshot-compatibility.md) when claiming source compatibility.
 

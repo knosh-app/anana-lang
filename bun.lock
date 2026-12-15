@@ -11,11 +11,42 @@
         "typescript": "7.0.2",
       },
     },
+    "packages/cli": {
+      "name": "@anana/cli",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@anana/language": "workspace:*",
+        "@types/picomatch": "4.0.3",
+        "picomatch": "4.0.7",
+      },
+    },
+    "packages/fmt": {
+      "name": "@knosh/anana-fmt",
+      "version": "0.1.0",
+      "bin": {
+        "anana-fmt": "dist/cli.cjs",
+      },
+      "devDependencies": {
+        "@anana/cli": "workspace:*",
+        "@anana/language": "workspace:*",
+      },
+    },
     "packages/language": {
       "name": "@anana/language",
       "version": "0.1.0",
       "dependencies": {
         "zod": "4.6.5",
+      },
+    },
+    "packages/lint": {
+      "name": "@knosh/anana-lint",
+      "version": "0.1.0",
+      "bin": {
+        "anana-lint": "dist/cli.cjs",
+      },
+      "devDependencies": {
+        "@anana/cli": "workspace:*",
+        "@anana/language": "workspace:*",
       },
     },
     "packages/lsp": {
@@ -53,6 +84,8 @@
     },
   },
   "packages": {
+    "@anana/cli": ["@anana/cli@workspace:packages/cli"],
+
     "@anana/language": ["@anana/language@workspace:packages/language"],
 
     "@anana/spec": ["@anana/spec@workspace:packages/spec"],
@@ -135,6 +168,10 @@
 
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.0", "", {}, "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw=="],
 
+    "@knosh/anana-fmt": ["@knosh/anana-fmt@workspace:packages/fmt"],
+
+    "@knosh/anana-lint": ["@knosh/anana-lint@workspace:packages/lint"],
+
     "@knosh/anana-lsp": ["@knosh/anana-lsp@workspace:packages/lsp"],
 
     "@knosh/anana-vscode": ["@knosh/anana-vscode@workspace:packages/vscode"],
@@ -180,6 +217,8 @@
     "@types/bun": ["@types/bun@1.3.14", "", { "dependencies": { "bun-types": "1.3.14" } }, "sha512-h1hFqFVcvAvD9j9K7ZW7vd82aSA+rTdznZa+5bwvCwqSB1jmmfLcbIWhOLx1/+boy/xmjgCs/OMUL8hRJSmnPw=="],
 
     "@types/node": ["@types/node@22.20.8", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA=="],
+
+    "@types/picomatch": ["@types/picomatch@4.0.3", "", {}, "sha512-iG0T6+nYJ9FAPmx9SsUlnwcq1ZVRuCXcVEvWnntoPlrOpwtSTKNDC9uVAxTsC3PUvJ+99n4RpAcNgBbHX3JSnQ=="],
 
     "@types/vscode": ["@types/vscode@1.101.0", "", {}, "sha512-ZWf0IWa+NGegdW3iU42AcDTFHWW7fApLdkdnBqwYEtHVIBGbTu0ZNQKP/kX3Ds/uMJXIMQNAojHR4vexCEEz5Q=="],
 

@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'anana-cli-')));
+const commands: { command: string; args: string[]; cwd: string; status: number | null; stdout: string; stderr: string }[] = [];
+const cases: { name: string; status: 'passed' | 'failed'; error?: string }[] = [];
+
+function write(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+function fixture(name: string): string {
+  const directory = join(root, name);
+  write(join(directory, 'anana.config.json'), '{}');
+  return directory;
+}
+
+function run(command: 'lint' | 'fmt', cwd: string, args: string[], expected: number, input?: string) {
+  const entry = resolve(repository, `packages/${command}/dist/cli.cjs`);
+  const result = spawnSync('node', [entry, ...args], { cwd, input, encoding: 'utf8', timeout: 15_000 });
+  commands.push({ command, args, cwd, status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' });
+  assert.ifError(result.error);
+  assert.equal(result.status, expected, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
+  return result;
+}
+
+function check(name: string, exercise: () => void) {
+  try { exercise(); cases.push({ name, status: 'passed' }); }
+  catch (error) { cases.push({ name, status: 'failed', error: String(error) }); }
+}
+
+function manifest(name: string) {
+  return JSON.stringify({
+    id: `test/${name}`, name, title: name, description: '', version: '1.0.0', icon: 'square',
+    requires: { language: 'ananascript-2', catalogue: '1.0.0', protocol: 1 },
+    scenes: ['Example'], commands: [{ name: 'Example', scene: 'Example', placement: ['panel'] }],
+    capabilities: { actions: [], ui: [], connections: [] },
+    preferences: [{ name: 'title', title: 'Title', type: 'Text', required: true }],
+  });
+}
+
+try {
+  check('multi-file lint, manifest isolation, preferences, config selection and stable JSON', () => {
+    const cwd = fixture('projects');
+    const first = join(cwd, 'extensions/first');
+    const second = join(cwd, 'extensions/second');
+    const helper = 'export module Helpers { action twice(value: Number): Number { value * 2 } }';
+    for (const [directory, name] of [[first, 'first'], [second, 'second']] as const) write(join(directory, 'manifest.json'), manifest(name));
+    write(join(first, 'lib/helper.ana'), helper);
+    const source = 'let context = @import("core.context")\nlet title: Text = context.preferences.title\nlet helpers = @import("./lib/helper.ana")\nhelpers.twice("bad")\n';
+    write(join(first, 'main.ana'), source);
+    write(join(second, 'main.ana'), 'let broken: Number = "text"\n');
+    write(join(cwd, 'anana.config.json'), JSON.stringify({ include: ['extensions/first/**/*.ana'], ignore: ['extensions/first/lib/**'] }));
+    const result = JSON.parse(run('lint', cwd, ['--json'], 1).stdout);
+    assert.deepEqual(Object.keys(result), ['schemaVersion', 'summary', 'diagnostics', 'error']);
+    assert.equal(result.schemaVersion, 1);
+    assert.equal(result.summary.files, 1);
+    assert.equal(result.error, null);
+    assert.ok(result.diagnostics.length > 0);
+    assert.ok(result.diagnostics.every((item: any) => item.file === 'extensions/first/main.ana' && item.line > 0 && item.column > 0));
+    assert.ok(result.diagnostics.some((item: any) => item.message.includes('Number')));
+    assert.deepEqual(Object.keys(result.diagnostics[0]), ['file', 'line', 'column', 'severity', 'code', 'message']);
+    assert.equal(run('lint', cwd, ['--json'], 1).stdout, `${JSON.stringify(result)}\n`);
+    const human = run('lint', cwd, [], 1).stdout;
+    assert.match(human, /extensions\/first\/main\.ana:\d+:\d+: error /);
+    write(join(first, 'main.ana'), source.replace('twice("bad")', 'twice(2)'));
+    run('lint', cwd, ['--json'], 0);
+    run('lint', first, ['--json', 'main.ana'], 0);
+    write(join(cwd, 'all.json'), '{}');
+    const all = JSON.parse(run('lint', cwd, ['--config', 'all.json', '--json', 'extensions'], 1).stdout);
+    assert.equal(all.summary.files, 3);
+    assert.ok(all.diagnostics.some((item: any) => item.file === 'extensions/second/main.ana'));
+  });
+
+  check('warning limits and compiler effect diagnostics without host execution', () => {
+    const cwd = fixture('warnings');
+    const source = 'let docs = @import("core.documents")\nlet ui = @import("core.ui")\nscene Example() {\n  on mount { docs.create_document(title: "Example") }\n  view { <ui.Panel><ui.Text>Example</ui.Text></ui.Panel> }\n}\n';
+    write(join(cwd, 'main.ana'), source);
+    const report = JSON.parse(run('lint', cwd, ['--json'], 0).stdout);
+    assert.equal(report.summary.errors, 0);
+    assert.ok(report.diagnostics.some((item: any) => item.code === 'mount_write' && item.severity === 'warning'));
+    write(join(cwd, 'anana.config.json'), '{"lint":{"maxWarnings":0}}');
+    const limited = JSON.parse(run('lint', cwd, ['--json'], 1).stdout);
+    assert.equal(limited.summary.exceededMaxWarnings, true);
+    run('lint', cwd, ['--json', '--max-warnings', '1'], 0);
+    write(join(cwd, 'main.ana'), source.replace('on mount', 'on unmount'));
+    assert.ok(JSON.parse(run('lint', cwd, ['--json'], 1).stdout).summary.errors > 0);
+  });
+
+  check('explicit standalone closure, filename globs, default ignores and symlink exclusion', () => {
+    const cwd = fixture('standalone');
+    write(join(cwd, 'notes.ana'), 'let helper = @import("./lib/helper.ana")\nhelper.twice(2)\n');
+    write(join(cwd, 'lib/helper.ana'), 'export module Helpers { action twice(value: Number): Number { value * 2 } }');
+    for (let index = 0; index < 65; index++) write(join(cwd, 'unrelated', `${index}.ana`), 'missing');
+    run('lint', cwd, ['--json', 'notes.ana'], 0);
+    run('lint', cwd, ['--json', '*.ana'], 0);
+    const target = fixture('ignored');
+    write(join(target, 'main.ana'), 'let value = 1\n');
+    for (const name of ['.git', 'node_modules', '.groundwork', 'dist', 'build', '.cache']) write(join(target, name, 'bad.ana'), 'let broken =');
+    symlinkSync(join(cwd, 'unrelated'), join(target, 'linked'));
+    assert.equal(JSON.parse(run('lint', target, ['--json'], 0).stdout).summary.files, 1);
+    run('lint', target, ['linked'], 2);
+    run('fmt', target, ['--write', 'linked/0.ana'], 2);
+    run('lint', cwd, ['missing.ana'], 2);
+    run('lint', cwd, ['none/*.ana'], 2);
+    run('lint', target, ['--json', '.git/bad.ana'], 2);
+  });
+
+  check('format check/write/check preserves comments and CRLF and changes selected files only', () => {
+    const cwd = fixture('format');
+    const source = '// Keep this comment\r\naction twice(value: Number): Number {\r\nreturn value*2 // trailing comment\r\n}\r\n';
+    const file = join(cwd, 'main.ana');
+    write(file, source);
+    write(join(cwd, 'other.ana'), 'let other=2');
+    const first = run('fmt', cwd, ['main.ana'], 1);
+    assert.match(first.stdout, /^main\.ana\n/);
+    assert.equal(readFileSync(file, 'utf8'), source);
+    run('fmt', cwd, ['--check', 'main.ana'], 1);
+    run('fmt', cwd, ['--write', 'main.ana'], 0);
+    const formatted = readFileSync(file, 'utf8');
+    assert.match(formatted, /  return value\*2 \/\/ trailing comment\r\n/);
+    assert.ok(formatted.startsWith('// Keep this comment\r\n'));
+    assert.equal(formatted.replaceAll('\r\n', '').includes('\n'), false);
+    assert.equal(readFileSync(join(cwd, 'other.ana'), 'utf8'), 'let other=2');
+    run('fmt', cwd, ['main.ana'], 0);
+    run('fmt', cwd, ['--write', 'main.ana'], 0);
+    assert.equal(readFileSync(file, 'utf8'), formatted);
+    write(join(cwd, 'imports.ana'), 'let helper=@import("./helper.ana")\nhelper.twice(2)');
+    write(join(cwd, 'helper.ana'), 'export module Helpers { action twice(value: Number): Number { value * 2 } }');
+    run('fmt', cwd, ['--write', 'imports.ana'], 0);
+    run('fmt', cwd, ['--check', 'imports.ana'], 0);
+  });
+
+  check('stdin overlays use real path/import context, emit source or JSON, and keep disk unchanged', () => {
+    const cwd = fixture('stdin');
+    write(join(cwd, 'manifest.json'), manifest('stdin'));
+    write(join(cwd, 'main.ana'), 'let original = 1\n');
+    write(join(cwd, 'lib/helper.ana'), 'export module Helpers { action twice(value: Number): Number { value * 2 } }');
+    const source = 'let helper=@import("./lib/helper.ana")\nhelper.twice(2)';
+    const lint = JSON.parse(run('lint', cwd, ['--stdin', '--stdin-filepath', 'main.ana'], 0, source).stdout);
+    assert.equal(lint.summary.errors, 0);
+    const invalid = JSON.parse(run('lint', cwd, ['--stdin', '--stdin-filepath', 'main.ana'], 1, source.replace('twice(2)', 'twice("bad")')).stdout);
+    assert.equal(invalid.diagnostics[0].file, 'main.ana');
+    const output = run('fmt', cwd, ['--stdin', '--stdin-filepath', 'main.ana'], 1, source);
+    assert.equal(output.stderr, '');
+    assert.match(output.stdout, /let helper = @import/);
+    run('fmt', cwd, ['--stdin', '--stdin-filepath', 'main.ana'], 0, output.stdout);
+    assert.equal(readFileSync(join(cwd, 'main.ana'), 'utf8'), 'let original = 1\n');
+    run('fmt', cwd, ['--stdin'], 1, 'let value=1');
+    run('lint', cwd, ['--stdin'], 0, 'let value = 1');
+    assert.equal(run('fmt', cwd, ['--stdin'], 1, 'let value =').stdout, '');
+    run('fmt', cwd, ['--stdin', '--write'], 2, 'let value=1');
+  });
+
+  check('invalid syntax is reported and never written; malformed configs and flags fail clearly', () => {
+    const cwd = fixture('failures');
+    for (const [name, source] of [['incomplete', 'let value ='], ['lexical', 'let value = "unterminated']] as const) {
+      const file = join(cwd, `${name}.ana`);
+      write(file, source);
+      run('lint', cwd, ['--json', `${name}.ana`], 1);
+      run('fmt', cwd, ['--write', `${name}.ana`], 1);
+      assert.equal(readFileSync(file, 'utf8'), source);
+    }
+    const empty = fixture('empty');
+    run('lint', empty, ['--json'], 2);
+    run('fmt', empty, [], 2);
+    for (const config of ['{', '{"fmt":{"indent":4}}', '{"lint":{"maxWarnings":-1}}', '{"include":"*.ana"}']) {
+      write(join(empty, 'anana.config.json'), config);
+      const result = JSON.parse(run('lint', empty, ['--json'], 2).stdout);
+      assert.match(result.error, /Cannot load config/);
+      run('fmt', empty, [], 2);
+    }
+    for (const command of ['lint', 'fmt'] as const) {
+      run(command, cwd, ['--unknown'], 2);
+      run(command, cwd, ['--stdin-filepath', 'main.ana'], 2);
+      assert.match(run(command, cwd, ['--help'], 0).stdout, /AnanaScript/);
+      assert.equal(run(command, cwd, ['--version'], 0).stdout.trim(), '0.1.0');
+    }
+    run('lint', cwd, ['--max-warnings', '1.5'], 2);
+    run('fmt', cwd, ['--check', '--write'], 2);
+  });
+} finally {
+  const evidence = process.env.GROUNDWORK_EVIDENCE_DIR ?? process.env.VERIFY_ARTIFACTS;
+  if (evidence) {
+    mkdirSync(evidence, { recursive: true });
+    writeFileSync(join(evidence, 'cli-journey.json'), JSON.stringify({ runtime: process.version, cases, commands }, null, 2));
+  }
+  rmSync(root, { recursive: true, force: true });
+}
+
+console.log(JSON.stringify({ cases }, null, 2));
+if (cases.some(item => item.status === 'failed')) process.exitCode = 1;

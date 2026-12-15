@@ -2,7 +2,9 @@
 
 ## Bundle and pack
 
-`bun run build` emits CommonJS Node bundles. `bun run pack` first delegates VSIX packaging to the extension workspace, then uses npm to pack the public workspaces. This order includes the generated VSIX in the extension's npm tarball. `bun run package` performs both build and pack steps.
+`bun run build` emits CommonJS Node bundles for all four public packages. `bun run pack` first delegates VSIX packaging to the extension workspace, then uses npm to pack the public workspaces. This order includes the generated VSIX in the extension's npm tarball. `bun run package` performs both build and pack steps.
+
+Build, pack, consumer checks, and local publication accept selections such as `lint fmt`. With no selection they handle all four public packages. Selection is defined in `scripts/public-packages.ts`. A selected CLI build writes only that package's distribution. A pack that excludes `vscode` does not stage or regenerate the VSIX.
 
 See [the packaging decision](../decisions/distribution-packaging.md) for workspace and distribution identities. The npm packages remain scoped; the staged VSIX uses the `knosh.anana-vscode` identity.
 
@@ -10,11 +12,27 @@ Each public `dist/` includes the project MIT license and `THIRD_PARTY_NOTICES.tx
 
 ## Packed Node consumers
 
-After packaging, run `bun run check:packages`. The driver creates an isolated consumer under `.groundwork/tmp`, installs both exact tarballs offline with lifecycle scripts disabled, checks extension JavaScript syntax with Node, and runs an initialize/shutdown protocol handshake against both the npm LSP executable and the extension's embedded server.
+After packaging, run `bun run check:packages`. The driver creates an isolated consumer under `.groundwork/tmp` and installs the selected exact tarballs offline with lifecycle scripts disabled. The default all-package run checks extension JavaScript syntax, VSIX contents, Node initialize/shutdown handshakes for both LSP bundles, and the lint/format command journeys.
 
 The handshake asserts document-sync and completion capabilities. The npm install log, response capabilities, and summary are written to `GROUNDWORK_EVIDENCE_DIR`, or `artifacts/package-check` for a direct run. The temporary consumer is removed after the check.
 
 This establishes that the packed npm runtime can start with Node, without a build or Bun at install time. It does not establish language feature correctness or live VS Code activation; the language/protocol checks and extension-host evidence cover those claims separately.
+
+## Packed command-line tools
+
+For focused CLI distribution work, run `bun run build lint fmt`, `bun run pack lint fmt`, then `bun run check:packages lint fmt`. Groundwork exposes those as `build-cli`, `pack-cli`, and `packed-cli-consumer`. These commands preserve existing LSP/VS Code artifact bytes and do not replay server or host checks.
+
+The existing consumer driver calls `check-cli-consumers.ts` against the installed Node executables. It checks clean and erroneous lint results, actual compiler warnings and a zero-warning threshold, discovered JSON include/ignore configuration, configuration-error exit status, default nonwriting format checks, formatted file writes, idempotent checks, stdin output, and a formatter-to-linter stdin pipeline. `cli-journey.json` records commands, input, stdout, stderr, and exit status; the ordinary install log and summary are retained too.
+
+The optional JSON configuration and AnanaScript-only scope are recorded in [the CLI decision](../decisions/command-line-tools.md). Package-owned tests cover further CLI contracts. Include affected semantic/conformance, snapshot, source-review, and LSP project/protocol checks when shared formatter or Workspace behaviour changes. Reuse unchanged grammar and full VS Code-host evidence unless the changed behaviour needs a specific editor observation.
+
+## CLI contract journey
+
+After the CLI bundles exist, `bun packages/cli/scripts/check.ts` starts their real Node executables across six isolated scenarios. It asserts multi-manifest project isolation and preference/import context, config selection and stable JSON fields, compiler warnings and thresholds, standalone import closure and filename globs, default ignores and symlink handling, comment/CRLF-preserving check/write/check formatting, explicit stdin overlays, and malformed source/config/flag failures.
+
+The driver records scenario outcomes and command stdout, stderr, arguments, and exit status in `cli-journey.json` under `GROUNDWORK_EVIDENCE_DIR`. It reports failures after exercising the independent scenarios. The journey uses built workspace bundles; the packed-consumer check separately proves the npm artifacts install and run.
+
+Formatter stdin follows check-mode exit semantics: it emits formatted source but exits 1 when that source differs, then exits 0 when given the already-formatted result. The packed consumer verifies that output can still be passed directly to the lint binary.
 
 ## Bundled VSIX
 

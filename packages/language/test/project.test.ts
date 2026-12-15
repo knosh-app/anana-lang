@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { SemanticProject, analyzeDocument, analyzeScript, formatDocument } from '../src';
+import { SemanticProject, analyzeDocument, analyzeScript, formatDocument, parseScript, ScriptError } from '../src';
 
 test('declarations, shadowed locals, named arguments and cross-file modules have lexical identity', () => {
   const files = {
@@ -77,12 +77,50 @@ test('formatting retains comments and produces valid source', () => {
   expect(formatted).toContain('  return a + 1 // and this');
   expect(analyzeScript(formatted).diagnostics).toEqual([]);
   expect(formatDocument('let x=1\nx+2')).toBe('let x = 1\n\nx + 2\n');
+  const project = {
+    entry: 'main.ana',
+    files: {
+      'main.ana': 'let lib=@import("./lib.ana")\nlib.twice(2)',
+      'lib.ana': 'export module Lib { action twice(value: Number): Number { value * 2 } }',
+    },
+  };
+  expect(formatDocument(project.files['main.ana'], project)).toContain('lib.twice(2)');
 });
 
 test('formatting tracks CRLF offsets and preserves document line endings', () => {
   const source = '// Keep this\r\naction value() {\r\nlet x = 1\r\nx\r\n}\r\n';
   expect(formatDocument(source)).toBe('// Keep this\r\naction value() {\r\n  let x = 1\r\n  x\r\n}\r\n');
   expect(formatDocument('let x=1\r\nx+2')).toBe('let x = 1\r\n\r\nx + 2\r\n');
+});
+
+test('formatting refuses syntax recovery with a located error', () => {
+  let failure: unknown;
+  try { formatDocument('let x ='); } catch (error) { failure = error; }
+  expect(failure).toBeInstanceOf(ScriptError);
+  expect((failure as ScriptError).diagnostics[0]).toMatchObject({ path: 'main.ana', line: 1, column: 8, severity: 'error' });
+});
+
+test('formatting keeps mixed markup text boundaries and remains idempotent', () => {
+  const source = 'let ui = @import("core.ui")\nscene Greeting { view { <ui.Text>Hello {empty} world</ui.Text> } }';
+  const formatted = formatDocument(source);
+  expect(formatted).toContain('<ui.Text>Hello {empty} world</ui.Text>');
+  expect(formatDocument(formatted)).toBe(formatted);
+});
+
+test('formatting quotes only supported escapes and preserves raw control values', () => {
+  const source = 'let text = "\u0001\\t\\n\\\\{{raw}}"';
+  const formatted = formatDocument(source);
+  expect(parseScript(formatted).body.steps).toMatchObject([{ kind: 'bind', value: { kind: 'literal', value: '\u0001\t\n\\{raw}' } }]);
+  expect(formatDocument(formatted)).toBe(formatted);
+});
+
+test('comment indentation preserves multiline string whitespace and its actual line endings', () => {
+  const value = ['first  \\', '  second  \\', 'third'].join('\n');
+  const source = `// Keep this  \r\nlet text = "${value}"\r\ntext\r\n`;
+  const formatted = formatDocument(source);
+  expect(formatted).toContain('// Keep this  \r\n');
+  expect(parseScript(formatted).body.steps[0]).toMatchObject({ kind: 'bind', value: { kind: 'literal', value } });
+  expect(formatDocument(formatted)).toBe(formatted);
 });
 
 test('recovering imported components and lexical type names follow the queried file', () => {
@@ -97,6 +135,8 @@ test('recovering imported components and lexical type names follow the queried f
   const labels = analyzeDocument(typed).completionAt(typed.length).map((item) => item.label);
   expect(labels).toContain('Snapshot');
   expect(labels).toContain('Number');
+  const connection = 'let { Connection } = @import("core.types")\naction identify(value: Connection): Connection { value }';
+  expect(analyzeScript(connection).diagnostics).toEqual([]);
 });
 
 test('rename preserves shorthand identities and paired component tags', () => {

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/knosh-app/anana",
-  "revision": "95fd2b70a89d2350c2996976ef7fa4b55d1a792d",
+  "revision": "d0b48a600d1ee9b914ca0995ef5bb6a66e4a7f4a",
   "license": "MIT",
   "entrypoints": {
     "static": [
@@ -13,7 +13,7 @@
       "formulas.ts"
     ]
   },
-  "authoringPatchSHA256": "b847255e2fba45f2840729d5b8e80802e1382f446a3c74626f2ac64d19cb0b4b",
+  "authoringPatchSHA256": "ffefeacb00670eee0166ecec09b362e14b5ba085148f541c244a6828c284dba4",
   "files": [
     {
       "source": "src/shared/ananascript/analyzer.ts",
@@ -83,7 +83,7 @@
       "destination": "packages/language/src/snapshot/ananascript/formatter.ts",
       "sourceSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
       "baseSnapshotSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
-      "snapshotSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec"
+      "snapshotSHA256": "105e5655f8d13c4b887f93b6534064ef4d13201de70d59670c75596e2e767f9a"
     },
     {
       "source": "src/shared/ananascript/interpreter.ts",
@@ -123,9 +123,9 @@
     {
       "source": "src/shared/ananascript/native-types.ts",
       "destination": "packages/language/src/snapshot/ananascript/native-types.ts",
-      "sourceSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f",
-      "baseSnapshotSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f",
-      "snapshotSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f"
+      "sourceSHA256": "3595d72b0b553efd9478cc62d1ef8d7ef5cdee453c586d1b083c29a894fe05c0",
+      "baseSnapshotSHA256": "3595d72b0b553efd9478cc62d1ef8d7ef5cdee453c586d1b083c29a894fe05c0",
+      "snapshotSHA256": "3595d72b0b553efd9478cc62d1ef8d7ef5cdee453c586d1b083c29a894fe05c0"
     },
     {
       "source": "src/shared/ananascript/parser.ts",

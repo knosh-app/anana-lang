@@ -1,4 +1,5 @@
 export * from './snapshot/ananascript/types';
+export { ScriptError } from './snapshot/ananascript/errors';
 export * from './snapshot/ananascript/source-set';
 export * from './snapshot/ananascript/language-service';
 export { analyzeScript, analyzeScriptForAuthoring } from './snapshot/ananascript/analyzer';
