@@ -1,0 +1,22 @@
+let { replace: replace_text } = @import("std.regex")
+
+export module ReleaseHelpers {
+  action valid_repository(name: Text): Boolean {
+    let shape = replace_text(name, "^[A-Za-z0-9][A-Za-z0-9-]{{0,38}}/[A-Za-z0-9._-]{{1,100}}$", "") == ""
+    let dots = replace_text(name, "/[.]{{1,2}}$", "") != name
+    name != "" and shape and not dots
+  }
+
+  action clip(text: Text): Text {
+    if text.length > 240 { replace_text(text, "^([\s\S]{{239}})[\s\S]+$", "$1…") } else { text }
+  }
+
+  action label(text: Text?, fallback: Text): Text {
+    let trimmed = (text ?? "").trim()
+    if trimmed == "" { clip(fallback) } else { clip(trimmed) }
+  }
+
+  action clip_notes(text: Text): Text {
+    if text.length > 20000 { replace_text(text, "^([\s\S]{{20000}})[\s\S]+$", "$1") } else { text }
+  }
+}

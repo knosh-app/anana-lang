@@ -406,6 +406,54 @@
    if (!value || typeof value !== 'object') return;
    const record = value as Record<string, unknown>;
    if (typeof record.from === 'number' && typeof record.to === 'number') record.path = path;
+--- a/packages/language/src/snapshot/ananascript/type-resolution.ts
++++ b/packages/language/src/snapshot/ananascript/type-resolution.ts
+@@ -10,27 +10,37 @@
+ ]);
+ 
+ export function typeText(value: ScriptType): string {
++  return renderType(value, false);
++}
++
++/** Reprint annotations without replacing authored names with diagnostic aliases. */
++export function typeSource(value: ScriptType): string {
++  return renderType(value, true);
++}
++
++function renderType(value: ScriptType, preserveNames: boolean): string {
++  const render = (item: ScriptType) => renderType(item, preserveNames);
+   if (value.name === 'Action' && value.parameters)
+-    return `(${value.parameters.map(typeText).join(', ')}) => ${typeText(value.args?.[0] ?? { name: 'Unit' })}`;
++    return `(${value.parameters.map(render).join(', ')}) => ${render(value.args?.[0] ?? { name: 'Unit' })}`;
+   if (value.name === 'Record' && value.fields)
+     return `{ ${Object.entries(value.fields)
+-      .map(([name, field]) => `${name}: ${typeText(field)}`)
++      .map(([name, field]) => `${name}: ${render(field)}`)
+       .join(', ')} }`;
+   if (value.name === 'Literal') return JSON.stringify(value.literal);
+   if (value.name === 'Optional' && value.args?.[0]) {
+     const item = value.args[0];
+-    if (item.name === 'Union' || item.name === 'Action') return `Optional<${typeText(item)}>`;
+-    return `${typeText(item)}?`;
++    if (item.name === 'Union' || item.name === 'Action') return `Optional<${render(item)}>`;
++    return `${render(item)}?`;
+   }
+-  if (value.name === 'Union') return (value.args ?? []).map(typeText).join(' | ');
++  if (value.name === 'Union') return (value.args ?? []).map(render).join(' | ');
+   if (value.name === 'Percent') return 'Percent';
+   const name =
+-    value.name === 'Percentage'
++    !preserveNames && value.name === 'Percentage'
+       ? 'Percent'
+-      : value.name === 'DocumentRef'
++      : !preserveNames && value.name === 'DocumentRef'
+         ? 'Document'
+         : value.name;
+-  return `${name}${value.args?.length ? `<${value.args.map(typeText).join(', ')}>` : ''}`;
++  return `${name}${value.args?.length ? `<${value.args.map(render).join(', ')}>` : ''}`;
+ }
+ 
+ /** Resolve aliases eagerly, but leave record fields lazy to support recursive shapes. */
 --- a/packages/language/src/snapshot/ananascript/module-linking.ts
 +++ b/packages/language/src/snapshot/ananascript/module-linking.ts
 @@ -118,6 +118,10 @@
@@ -421,6 +469,74 @@
              source,
 --- a/packages/language/src/snapshot/ananascript/formatter.ts
 +++ b/packages/language/src/snapshot/ananascript/formatter.ts
+@@ -12,7 +12,7 @@
+   ScriptType,
+   Step,
+ } from './types';
+-import { typeText } from './ast';
++import { typeSource } from './type-resolution';
+ 
+ /** Reprint a script in one consistent layout. Comments are not preserved. */
+ export function formatScript(source: ScriptSourceInput | ScriptProgram): string {
+@@ -61,23 +61,23 @@
+       )
+       .join(', ');
+     const accepts = declaration.acceptsChildren
+-      ? ` accepts children: ${typeText(declaration.acceptsChildren)}`
++      ? ` accepts children: ${typeSource(declaration.acceptsChildren)}`
+       : '';
+     return `component ${declaration.name}(${parameters})${accepts} ${printBlock(declaration.body, 0)}`;
+   }
+   if (declaration.kind === 'thing') {
+     if (declaration.fields[0]?.name === '*alias')
+-      return `type ${declaration.name} = ${typeText(declaration.fields[0].type)}`;
++      return `type ${declaration.name} = ${typeSource(declaration.fields[0].type)}`;
+     const fields = declaration.fields
+       .map(
+         (field) =>
+-          `  ${field.name}: ${typeText(field.type)}${field.default ? ` = ${printExpr(field.default)}` : ''}`,
++          `  ${field.name}: ${typeSource(field.type)}${field.default ? ` = ${printExpr(field.default)}` : ''}`,
+       )
+-      .join('\n');
++      .join(',\n');
+     return `type ${declaration.name} {\n${fields}\n}`;
+   }
+   if (declaration.kind === 'action') {
+-    const output = declaration.output ? `: ${typeText(declaration.output)}` : '';
++    const output = declaration.output ? `: ${typeSource(declaration.output)}` : '';
+     return `action ${declaration.name}(${declaration.parameters.map(printParam).join(', ')})${output} ${printBlock(declaration.body, 0)}`;
+   }
+   const params = declaration.parameters.length
+@@ -96,9 +96,9 @@
+ }
+ function printSceneItem(item: SceneItem): string {
+   if (item.kind === 'state')
+-    return `state ${item.name}: ${typeText(item.type)}${item.initial ? ` = ${printExpr(item.initial, 1)}` : ''}${printModifiers(item.modifiers)}`;
++    return `state ${item.name}: ${typeSource(item.type)}${item.initial ? ` = ${printExpr(item.initial, 1)}` : ''}${printModifiers(item.modifiers)}`;
+   if (item.kind === 'load')
+-    return `load ${item.name}${item.type ? `: ${typeText(item.type)}` : ''} = ${printExpr(item.value, 1)}${printModifiers(item.modifiers)}`;
++    return `load ${item.name}${item.type ? `: ${typeSource(item.type)}` : ''} = ${printExpr(item.value, 1)}${printModifiers(item.modifiers)}`;
+   if (item.kind === 'view') return `view ${printBlock(item.body, 1)}`;
+   if (item.kind === 'hook')
+     return `on ${item.phase}${item.interval ? `(${printExpr(item.interval)})` : ''} ${printBlock(item.body, 1)}`;
+@@ -106,7 +106,7 @@
+ }
+ 
+ function printParam(parameter: { name: string; type: ScriptType; default?: Expression }): string {
+-  return `${parameter.name}: ${typeText(parameter.type)}${parameter.default ? ` = ${printExpr(parameter.default)}` : ''}`;
++  return `${parameter.name}: ${typeSource(parameter.type)}${parameter.default ? ` = ${printExpr(parameter.default)}` : ''}`;
+ }
+ 
+ function printBlock(block: Block, indent: number): string {
+@@ -118,7 +118,7 @@
+ 
+ function printStep(step: Step, indent: number): string {
+   if (step.kind === 'bind')
+-    return `let ${step.bindings ? `{ ${step.bindings.map((binding) => (binding.property === binding.name ? binding.name : `${binding.property}: ${binding.name}`)).join(', ')} }` : step.name}${step.type ? `: ${typeText(step.type)}` : ''} = ${printExpr(step.value)}`;
++    return `let ${step.bindings ? `{ ${step.bindings.map((binding) => (binding.property === binding.name ? binding.name : `${binding.property}: ${binding.name}`)).join(', ')} }` : step.name}${step.type ? `: ${typeSource(step.type)}` : ''} = ${printExpr(step.value)}`;
+   if (step.kind === 'assign') return `${printExpr(step.target)} = ${printExpr(step.value)}`;
+   if (step.kind === 'return') return step.value ? `return ${printExpr(step.value)}` : 'return';
+   if (step.kind === 'fail') return `fail ${printExpr(step.value)}`;
 @@ -157,10 +157,19 @@
    return precedence(node) < minimum ? `(${text})` : text;
  }
@@ -468,3 +584,21 @@
        return String(node.value);
      case 'variable':
        return node.name === '.' ? '.' : node.name;
+@@ -222,7 +231,7 @@
+       return `${left} ${node.operator} ${right}`;
+     }
+     case 'is': {
+-      const test = node.test === 'empty' || node.test === 'set' ? node.test : typeText(node.test);
++      const test = node.test === 'empty' || node.test === 'set' ? node.test : typeSource(node.test);
+       return `${printOperand(node.value, 5, indent)} is ${node.negated ? 'not ' : ''}${test}`;
+     }
+     case 'call': {
+@@ -265,7 +274,7 @@
+       const params = node.parameters
+         .map(
+           (parameter) =>
+-            `${parameter.name}${parameter.type ? `: ${typeText(parameter.type)}` : ''}`,
++            `${parameter.name}${parameter.type ? `: ${typeSource(parameter.type)}` : ''}`,
+         )
+         .join(', ');
+       const head =

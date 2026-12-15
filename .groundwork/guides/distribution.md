@@ -28,7 +28,9 @@ The optional JSON configuration and AnanaScript-only scope are recorded in [the 
 
 ## CLI contract journey
 
-After the CLI bundles exist, `bun packages/cli/scripts/check.ts` starts their real Node executables across six isolated scenarios. It asserts multi-manifest project isolation and preference/import context, config selection and stable JSON fields, compiler warnings and thresholds, standalone import closure and filename globs, default ignores and symlink handling, comment/CRLF-preserving check/write/check formatting, explicit stdin overlays, and malformed source/config/flag failures.
+After the CLI bundles exist, `bun packages/cli/scripts/check.ts` starts their real Node executables across isolated scenarios. It asserts multi-manifest project isolation and preference/import context, config selection and stable JSON fields, compiler warnings and thresholds, standalone import closure and filename globs, default ignores and symlink handling, comment/CRLF-preserving check/write/check formatting, explicit stdin overlays, and malformed source/config/flag failures.
+
+The formatter journey also copies all three comment-free marketplace source fixtures into isolated Release Radar and Budget Planner projects. It asserts strict parsing before and after formatting, nonwriting check mode, successful writes through the meaning guard, preserved optional-field separators and `DocumentRef` annotations, and idempotent check/write results. Fixture attribution is in [the fixture README](../../packages/vscode/test/fixtures/README.md).
 
 The driver records scenario outcomes and command stdout, stderr, arguments, and exit status in `cli-journey.json` under `GROUNDWORK_EVIDENCE_DIR`. It reports failures after exercising the independent scenarios. The journey uses built workspace bundles; the packed-consumer check separately proves the npm artifacts install and run.
 

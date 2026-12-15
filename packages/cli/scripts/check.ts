@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseScript } from '@anana/language';
+import { version } from '../../../package.json';
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'anana-cli-')));
@@ -148,6 +150,32 @@ try {
     run('fmt', cwd, ['--check', 'imports.ana'], 0);
   });
 
+  check('real marketplace source sets format safely and remain idempotent', () => {
+    const fixtures = resolve(repository, 'packages/vscode/test/fixtures');
+    for (const name of ['release-radar', 'budget-planner']) {
+      const cwd = fixture(name);
+      const files: Record<string, string> = { 'main.ana': readFileSync(join(fixtures, `${name}.ana`), 'utf8') };
+      if (name === 'release-radar') files['lib/release-helpers.ana'] = readFileSync(join(fixtures, 'lib/release-helpers.ana'), 'utf8');
+      for (const [path, source] of Object.entries(files)) write(join(cwd, path), source);
+      parseScript({ entry: 'main.ana', files });
+      const initial = run('fmt', cwd, ['--check'], 1);
+      assert.equal(initial.stderr, '');
+      assert.match(initial.stdout, /0 invalid\./);
+      for (const [path, source] of Object.entries(files)) assert.equal(readFileSync(join(cwd, path), 'utf8'), source);
+      run('fmt', cwd, ['--write'], 0);
+      const formatted = Object.fromEntries(Object.keys(files).map(path => [path, readFileSync(join(cwd, path), 'utf8')]));
+      parseScript({ entry: 'main.ana', files: formatted });
+      assert.notEqual(formatted['main.ana'], files['main.ana']);
+      if (name === 'release-radar') {
+        assert.match(formatted['main.ana']!, /name: Text\?,\n  body: Text\?,/);
+        assert.match(formatted['main.ana']!, /page: DocumentRef\?/);
+      }
+      run('fmt', cwd, ['--check'], 0);
+      run('fmt', cwd, ['--write'], 0);
+      for (const [path, source] of Object.entries(formatted)) assert.equal(readFileSync(join(cwd, path), 'utf8'), source);
+    }
+  });
+
   check('stdin overlays use real path/import context, emit source or JSON, and keep disk unchanged', () => {
     const cwd = fixture('stdin');
     write(join(cwd, 'manifest.json'), manifest('stdin'));
@@ -192,7 +220,7 @@ try {
       run(command, cwd, ['--unknown'], 2);
       run(command, cwd, ['--stdin-filepath', 'main.ana'], 2);
       assert.match(run(command, cwd, ['--help'], 0).stdout, /AnanaScript/);
-      assert.equal(run(command, cwd, ['--version'], 0).stdout.trim(), '0.1.0');
+      assert.equal(run(command, cwd, ['--version'], 0).stdout.trim(), version);
     }
     run('lint', cwd, ['--max-warnings', '1.5'], 2);
     run('fmt', cwd, ['--check', '--write'], 2);

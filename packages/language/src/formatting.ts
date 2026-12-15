@@ -11,9 +11,20 @@ export function formatDocument(source: string, sources?: ScriptSourceSet): strin
   const parsed = parseScriptForAuthoring(source);
   const eol = /\r\n|\r|\n/.exec(source)?.[0] ?? '\n';
   let formatted: string;
-  if (parsed.comments.length) formatted = indentWithComments(source, parsed, eol);
-  else formatted = formatScript(original).replace(/\r\n|\r|\n/g, eol);
-  const checked = parseScript({ ...input, files: { ...input.files, [entry]: formatted } });
+  let checked: ScriptProgram;
+  try {
+    if (parsed.comments.length) formatted = indentWithComments(source, parsed, eol);
+    else formatted = formatScript(original).replace(/\r\n|\r|\n/g, eol);
+    checked = parseScript({ ...input, files: { ...input.files, [entry]: formatted } });
+  } catch (error) {
+    if (!(error instanceof ScriptError)) throw error;
+    throw new ScriptError(error.diagnostics.map((item) => diagnostic(
+      source,
+      'format_syntax',
+      `Formatter generated invalid source at ${item.path ?? entry}:${item.line}:${item.column}: ${item.message} The source was not modified.`,
+      { from: 0, to: 0, path: entry },
+    )));
+  }
   if (JSON.stringify(meaning(original)) !== JSON.stringify(meaning(checked))) {
     throw new ScriptError([diagnostic(source, 'format_semantics', 'Formatting would change the program. The source was not modified.', { from: 0, to: 0, path: entry })]);
   }

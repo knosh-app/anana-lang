@@ -12,7 +12,7 @@ import type {
   ScriptType,
   Step,
 } from './types';
-import { typeText } from './ast';
+import { typeSource } from './type-resolution';
 
 /** Reprint a script in one consistent layout. Comments are not preserved. */
 export function formatScript(source: ScriptSourceInput | ScriptProgram): string {
@@ -61,23 +61,23 @@ function printDeclaration(declaration: Declaration): string {
       )
       .join(', ');
     const accepts = declaration.acceptsChildren
-      ? ` accepts children: ${typeText(declaration.acceptsChildren)}`
+      ? ` accepts children: ${typeSource(declaration.acceptsChildren)}`
       : '';
     return `component ${declaration.name}(${parameters})${accepts} ${printBlock(declaration.body, 0)}`;
   }
   if (declaration.kind === 'thing') {
     if (declaration.fields[0]?.name === '*alias')
-      return `type ${declaration.name} = ${typeText(declaration.fields[0].type)}`;
+      return `type ${declaration.name} = ${typeSource(declaration.fields[0].type)}`;
     const fields = declaration.fields
       .map(
         (field) =>
-          `  ${field.name}: ${typeText(field.type)}${field.default ? ` = ${printExpr(field.default)}` : ''}`,
+          `  ${field.name}: ${typeSource(field.type)}${field.default ? ` = ${printExpr(field.default)}` : ''}`,
       )
-      .join('\n');
+      .join(',\n');
     return `type ${declaration.name} {\n${fields}\n}`;
   }
   if (declaration.kind === 'action') {
-    const output = declaration.output ? `: ${typeText(declaration.output)}` : '';
+    const output = declaration.output ? `: ${typeSource(declaration.output)}` : '';
     return `action ${declaration.name}(${declaration.parameters.map(printParam).join(', ')})${output} ${printBlock(declaration.body, 0)}`;
   }
   const params = declaration.parameters.length
@@ -96,9 +96,9 @@ function printModifiers(modifiers: SceneModifier[]): string {
 }
 function printSceneItem(item: SceneItem): string {
   if (item.kind === 'state')
-    return `state ${item.name}: ${typeText(item.type)}${item.initial ? ` = ${printExpr(item.initial, 1)}` : ''}${printModifiers(item.modifiers)}`;
+    return `state ${item.name}: ${typeSource(item.type)}${item.initial ? ` = ${printExpr(item.initial, 1)}` : ''}${printModifiers(item.modifiers)}`;
   if (item.kind === 'load')
-    return `load ${item.name}${item.type ? `: ${typeText(item.type)}` : ''} = ${printExpr(item.value, 1)}${printModifiers(item.modifiers)}`;
+    return `load ${item.name}${item.type ? `: ${typeSource(item.type)}` : ''} = ${printExpr(item.value, 1)}${printModifiers(item.modifiers)}`;
   if (item.kind === 'view') return `view ${printBlock(item.body, 1)}`;
   if (item.kind === 'hook')
     return `on ${item.phase}${item.interval ? `(${printExpr(item.interval)})` : ''} ${printBlock(item.body, 1)}`;
@@ -106,7 +106,7 @@ function printSceneItem(item: SceneItem): string {
 }
 
 function printParam(parameter: { name: string; type: ScriptType; default?: Expression }): string {
-  return `${parameter.name}: ${typeText(parameter.type)}${parameter.default ? ` = ${printExpr(parameter.default)}` : ''}`;
+  return `${parameter.name}: ${typeSource(parameter.type)}${parameter.default ? ` = ${printExpr(parameter.default)}` : ''}`;
 }
 
 function printBlock(block: Block, indent: number): string {
@@ -118,7 +118,7 @@ function printBlock(block: Block, indent: number): string {
 
 function printStep(step: Step, indent: number): string {
   if (step.kind === 'bind')
-    return `let ${step.bindings ? `{ ${step.bindings.map((binding) => (binding.property === binding.name ? binding.name : `${binding.property}: ${binding.name}`)).join(', ')} }` : step.name}${step.type ? `: ${typeText(step.type)}` : ''} = ${printExpr(step.value)}`;
+    return `let ${step.bindings ? `{ ${step.bindings.map((binding) => (binding.property === binding.name ? binding.name : `${binding.property}: ${binding.name}`)).join(', ')} }` : step.name}${step.type ? `: ${typeSource(step.type)}` : ''} = ${printExpr(step.value)}`;
   if (step.kind === 'assign') return `${printExpr(step.target)} = ${printExpr(step.value)}`;
   if (step.kind === 'return') return step.value ? `return ${printExpr(step.value)}` : 'return';
   if (step.kind === 'fail') return `fail ${printExpr(step.value)}`;
@@ -231,7 +231,7 @@ function printExpr(node: Expression, indent = 0): string {
       return `${left} ${node.operator} ${right}`;
     }
     case 'is': {
-      const test = node.test === 'empty' || node.test === 'set' ? node.test : typeText(node.test);
+      const test = node.test === 'empty' || node.test === 'set' ? node.test : typeSource(node.test);
       return `${printOperand(node.value, 5, indent)} is ${node.negated ? 'not ' : ''}${test}`;
     }
     case 'call': {
@@ -274,7 +274,7 @@ function printExpr(node: Expression, indent = 0): string {
       const params = node.parameters
         .map(
           (parameter) =>
-            `${parameter.name}${parameter.type ? `: ${typeText(parameter.type)}` : ''}`,
+            `${parameter.name}${parameter.type ? `: ${typeSource(parameter.type)}` : ''}`,
         )
         .join(', ');
       const head =

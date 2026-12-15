@@ -1,4 +1,3 @@
-// From knosh-app/anana-marketplace. Copyright (c) 2026 Knosh and Anana contributors. MIT License.
 let helpers = @import('./lib/release-helpers.ana')
 let { fetch_records } = @import("std.net")
 let { replace: replace_text } = @import("std.regex")

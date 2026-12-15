@@ -93,6 +93,21 @@ test('formatting tracks CRLF offsets and preserves document line endings', () =>
   expect(formatDocument('let x=1\r\nx+2')).toBe('let x = 1\r\n\r\nx + 2\r\n');
 });
 
+test('formatting separates optional, generic and union fields and preserves authored type names', () => {
+  const source = 'type Row { title: Text?, tags: List<Text>, choice: Text | Number?, state: "open" | List<Text>, page: { target: DocumentRef? }, done: Boolean }';
+  const formatted = formatDocument(source);
+  expect(formatted).toBe(`type Row {
+  title: Text?,
+  tags: List<Text>,
+  choice: Text | Number?,
+  state: "open" | List<Text>,
+  page: { target: DocumentRef? },
+  done: Boolean
+}
+`);
+  expect(formatDocument(formatted)).toBe(formatted);
+});
+
 test('formatting refuses syntax recovery with a located error', () => {
   let failure: unknown;
   try { formatDocument('let x ='); } catch (error) { failure = error; }

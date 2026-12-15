@@ -15,6 +15,8 @@ The initial extraction used `95fd2b70a89d2350c2996976ef7fa4b55d1a792d`. Before t
 
 Local authoring changes and the safer formatter remain explicit in the recorded patch rather than being presented as upstream code. The formatter now uses strict parsing and a meaning-preservation guard, with fixes for markup text and string/control/line-ending preservation. The snapshot keeps separate static-tooling and isolated conformance-evaluator closures; its static barrel excludes the evaluator. Recording this source state is distinct from runtime verification, which is established by the affected checks and their saved evidence.
 
+The formatter prints explicit commas between type fields because newlines after optional and generic types are not lexer separators. Type source printing preserves authored names such as `DocumentRef`; diagnostic type display retains its existing aliases. Strict parse and meaning checks remain required. Generated syntax failures identify the formatter output and its location instead of reporting that location as an input error.
+
 Marketplace examples use baseline `28ef735e4f4d74167503ef5f2bacbcc7a7961b06`. Their `.ana` files provide real syntax fixtures. They do not define additional language semantics. AnanaScript project discovery uses the nearest valid extension manifest and the fixed `main.ana` entry.
 
 ## Reason

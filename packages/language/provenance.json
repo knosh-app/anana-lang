@@ -13,7 +13,7 @@
       "formulas.ts"
     ]
   },
-  "authoringPatchSHA256": "ffefeacb00670eee0166ecec09b362e14b5ba085148f541c244a6828c284dba4",
+  "authoringPatchSHA256": "548c61518cecaf72fe7107bbae6f4e6f5544c7cf135f4e5ed04c5f5e3d206720",
   "files": [
     {
       "source": "src/shared/ananascript/analyzer.ts",
@@ -83,7 +83,7 @@
       "destination": "packages/language/src/snapshot/ananascript/formatter.ts",
       "sourceSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
       "baseSnapshotSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
-      "snapshotSHA256": "105e5655f8d13c4b887f93b6534064ef4d13201de70d59670c75596e2e767f9a"
+      "snapshotSHA256": "c9eb4b914357bfb79706b3b06c68bf36bb6914aaebda1ef37261aeff1d21673c"
     },
     {
       "source": "src/shared/ananascript/interpreter.ts",
@@ -167,7 +167,7 @@
       "destination": "packages/language/src/snapshot/ananascript/type-resolution.ts",
       "sourceSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d",
       "baseSnapshotSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d",
-      "snapshotSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d"
+      "snapshotSHA256": "127f8515d31f24141296c27def41c9b04fcd1683d530e63f99d071e6727bdf29"
     },
     {
       "source": "src/shared/ananascript/types.ts",

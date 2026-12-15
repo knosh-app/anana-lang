@@ -9,7 +9,7 @@
       "command": "bun packages/cli/scripts/check.ts",
       "expect": "The Node CLI bundles satisfy project/config isolation, stable diagnostics, warning limits, target discovery, safe formatting, stdin context, and usage/configuration error assertions",
       "kind": "workflow",
-      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/language/**", "packages/lsp/src/workspace.ts"],
+      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/language/**", "packages/lsp/src/workspace.ts", "packages/vscode/test/fixtures/**"],
       "covers": ["command-line-contracts"],
       "artifacts": ["cli-journey.json"]
     },
@@ -31,7 +31,7 @@
     "command-line-contracts": {
       "description": "AnanaScript CLI selection, project context, diagnostics, safe formatting, stdin, and error contracts work through their Node executables",
       "entry": "bun packages/cli/scripts/check.ts after bundle build",
-      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/lsp/src/workspace.ts"],
+      "paths": ["packages/cli/**", "packages/lint/**", "packages/fmt/**", "packages/lsp/src/workspace.ts", "packages/vscode/test/fixtures/**"],
       "guide": ".groundwork/guides/distribution.md#cli-contract-journey"
     },
     "packed-command-line-tools": {

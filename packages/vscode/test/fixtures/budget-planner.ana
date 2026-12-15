@@ -1,4 +1,3 @@
-// From knosh-app/anana-marketplace. Copyright (c) 2026 Knosh and Anana contributors. MIT License.
 let { Money } = @import("std.data")
 let { command } = @import("core.triggers")
 let { MoneyField, Panel, Stack, Metric, Progress, Actions, Action } = @import("core.ui")

@@ -1,6 +1,6 @@
 {
   "name": "@knosh/anana-lint",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Compiler diagnostics for AnanaScript projects",
   "type": "module",
   "license": "MIT",

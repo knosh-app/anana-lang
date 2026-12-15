@@ -8,6 +8,7 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { formatDocument, scriptKeywords, type NamedSymbol, type SourceRange } from '@anana/language';
 import { Workspace, type ProjectState } from './workspace';
+import { version } from '../package.json';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -63,7 +64,7 @@ connection.onInitialize((params): InitializeResult => {
   const roots = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
   workspace.configure(roots);
   return {
-    serverInfo: { name: 'anana-lsp', version: '0.1.0' },
+    serverInfo: { name: 'anana-lsp', version },
     capabilities: {
       positionEncoding: 'utf-16', textDocumentSync: TextDocumentSyncKind.Incremental,
       completionProvider: { triggerCharacters: ['.', '@', '"', "'", '/', '<', ':'] },

@@ -2,7 +2,7 @@
   "name": "@knosh/anana-vscode",
   "displayName": "AnanaScript",
   "description": "AnanaScript syntax highlighting, snippets and IntelliSense for Visual Studio Code.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "knosh",
   "license": "MIT",
   "repository": {
