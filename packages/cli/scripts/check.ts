@@ -53,7 +53,7 @@ try {
     const helper = 'export module Helpers { action twice(value: Number): Number { value * 2 } }';
     for (const [directory, name] of [[first, 'first'], [second, 'second']] as const) write(join(directory, 'manifest.json'), manifest(name));
     write(join(first, 'lib/helper.ana'), helper);
-    const source = 'let context = @import("core.context")\nlet title: Text = context.preferences.title\nlet helpers = @import("./lib/helper.ana")\nhelpers.twice("bad")\n';
+    const source = 'let context = @import("core.context")\nlet ui = @import("core.ui")\nlet helpers = @import("./lib/helper.ana")\nhelpers.twice("bad")\nscene Example() {\n  view {\n    let title: Text = context.preferences.title\n    <ui.Panel title={title} />\n  }\n}\n';
     write(join(first, 'main.ana'), source);
     write(join(second, 'main.ana'), 'let broken: Number = "text"\n');
     write(join(cwd, 'anana.config.json'), JSON.stringify({ include: ['extensions/first/**/*.ana'], ignore: ['extensions/first/lib/**'] }));
@@ -69,9 +69,14 @@ try {
     assert.equal(run('lint', cwd, ['--json'], 1).stdout, `${JSON.stringify(result)}\n`);
     const human = run('lint', cwd, [], 1).stdout;
     assert.match(human, /extensions\/first\/main\.ana:\d+:\d+: error /);
-    write(join(first, 'main.ana'), source.replace('twice("bad")', 'twice(2)'));
+    const valid = source.replace('twice("bad")', 'twice(2)');
+    write(join(first, 'main.ana'), valid);
     run('lint', cwd, ['--json'], 0);
     run('lint', first, ['--json', 'main.ana'], 0);
+    write(join(first, 'main.ana'), valid.replace('let title: Text', 'let title: Number'));
+    const preferenceType = JSON.parse(run('lint', cwd, ['--json'], 1).stdout);
+    assert.ok(preferenceType.diagnostics.some((item: any) => item.line === 7 && item.code === 'type' && item.message === 'This is Text, but Number is expected.'));
+    write(join(first, 'main.ana'), valid);
     write(join(cwd, 'all.json'), '{}');
     const all = JSON.parse(run('lint', cwd, ['--config', 'all.json', '--json', 'extensions'], 1).stdout);
     assert.equal(all.summary.files, 3);
@@ -110,6 +115,12 @@ try {
     run('lint', cwd, ['missing.ana'], 2);
     run('lint', cwd, ['none/*.ana'], 2);
     run('lint', target, ['--json', '.git/bad.ana'], 2);
+    const nested = fixture('.groundwork/projects/nested');
+    write(join(nested, 'main.ana'), 'let value = 1\n');
+    write(join(nested, 'node_modules/bad.ana'), 'let value =');
+    assert.equal(JSON.parse(run('lint', nested, ['--json'], 0).stdout).summary.files, 1);
+    run('fmt', nested, ['--check'], 0);
+    run('lint', target, ['--json', nested], 0);
   });
 
   check('format check/write/check preserves comments and CRLF and changes selected files only', () => {
@@ -160,10 +171,11 @@ try {
 
   check('invalid syntax is reported and never written; malformed configs and flags fail clearly', () => {
     const cwd = fixture('failures');
-    for (const [name, source] of [['incomplete', 'let value ='], ['lexical', 'let value = "unterminated']] as const) {
+    for (const [name, source] of [['incomplete', 'let value ='], ['lexical', 'let value = #']] as const) {
       const file = join(cwd, `${name}.ana`);
       write(file, source);
-      run('lint', cwd, ['--json', `${name}.ana`], 1);
+      const report = JSON.parse(run('lint', cwd, ['--json', `${name}.ana`], 1).stdout);
+      assert.ok(report.diagnostics.some((item: any) => item.file === `${name}.ana` && item.code === 'value' && item.severity === 'error'));
       run('fmt', cwd, ['--write', `${name}.ana`], 1);
       assert.equal(readFileSync(file, 'utf8'), source);
     }

@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import picomatch from 'picomatch';
 import { matcher, type Config } from './config';
 
@@ -27,17 +27,17 @@ export function discover(paths: string[], cwd: string, config: Config): Selectio
   const include = matcher(config.include);
   const ignore = matcher(config.ignore);
   const defaultInclude = config.include.length === 1 && config.include[0] === '**/*.ana';
-  const excluded = (path: string) => portable(path).split('/').some(part => ignored.has(part)) || ignore(portable(relative(config.root, path)));
-  const selected = (path: string) => path.endsWith('.ana') && (defaultInclude || include(portable(relative(config.root, path)))) && !excluded(path);
+  const excluded = (path: string, root: string) => portable(relative(root, path)).split('/').some(part => ignored.has(part)) || ignore(portable(relative(config.root, path)));
+  const selected = (path: string, root: string) => path.endsWith('.ana') && (defaultInclude || include(portable(relative(config.root, path)))) && !excluded(path, root);
 
-  function collect(directory: string, accept: (path: string) => boolean, matched: Set<string>) {
-    if (excluded(directory)) return;
+  function collect(directory: string, root: string, accept: (path: string) => boolean, matched: Set<string>) {
+    if (excluded(directory, root)) return;
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue;
       const path = join(directory, entry.name);
-      if (excluded(path)) continue;
-      if (entry.isDirectory()) collect(path, accept, matched);
-      else if (entry.isFile() && selected(path) && accept(path)) matched.add(path);
+      if (excluded(path, root)) continue;
+      if (entry.isDirectory()) collect(path, root, accept, matched);
+      else if (entry.isFile() && selected(path, root) && accept(path)) matched.add(path);
     }
   }
 
@@ -52,8 +52,13 @@ export function discover(paths: string[], cwd: string, config: Config): Selectio
       if (hasSymlink(path)) throw new Error(`Symlink targets are excluded: ${input}`);
       if (stat.isDirectory()) {
         directories.add(path);
-        collect(path, () => true, matched);
-      } else if (stat.isFile() && selected(path)) matched.add(path);
+        collect(path, path, () => true, matched);
+      } else if (stat.isFile()) {
+        const fromCwd = relative(cwd, path);
+        let root = cwd;
+        if (fromCwd === '..' || fromCwd.startsWith(`..${sep}`) || isAbsolute(fromCwd)) root = dirname(path);
+        if (selected(path, root)) matched.add(path);
+      }
     } else {
       const pattern = portable(path);
       const scan = picomatch.scan(pattern, { nonegate: true });
@@ -61,7 +66,7 @@ export function discover(paths: string[], cwd: string, config: Config): Selectio
       const base = resolve(scan.base || cwd);
       const accept = matcher([pattern]);
       if (hasSymlink(base)) throw new Error(`Symlink targets are excluded: ${input}`);
-      collect(base, candidate => accept(portable(candidate)), matched);
+      collect(base, base, candidate => accept(portable(candidate)), matched);
     }
     if (!matched.size) throw new Error(`No .ana files matched ${JSON.stringify(input)}. Check the path and config include/ignore patterns.`);
     for (const file of matched) files.add(file);
