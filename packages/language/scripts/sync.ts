@@ -55,10 +55,11 @@ function selected(file: string, source: string): { text: string; selection?: str
     text: "import type { Page } from './types';\n\n" + fragment(source, '/** A local move', '/** Derive visible lifecycle changes'),
     selection: 'Exact hasHiddenPageRemoval helper used by FormulaResolver; excludes Bootstrap/application lifecycle derivation.',
   };
+  // Keep the upstream Pick alias's implicit index compatibility with FormulaRecord.
   if (file === 'types.ts') return {
     text: fragment(source, 'export type Access', 'export interface User') + fragment(source, 'export interface PropertyOption', 'export interface PageDetail') +
-      'export interface PersonSummary {\n' + fragment(source, 'export interface User {', '  preferences: UserPreferences;').split('\n').slice(1).join('\n') + '}\n',
-    selection: 'Exact Page dependency types and PersonSummary fields (the source Pick<User> projection).',
+      'export type PersonSummary = {\n' + fragment(source, 'export interface User {', '  preferences: UserPreferences;').split('\n').slice(1).join('\n') + '};\n',
+    selection: 'Exact Page dependency types and PersonSummary type alias (the expanded source Pick<User> projection).',
   };
   return { text: source };
 }

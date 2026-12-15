@@ -95,7 +95,7 @@ export interface Page {
   access: Access;
   favorite: boolean;
 }
-export interface PersonSummary {
+export type PersonSummary = {
   id: string;
   name: string;
   username: string;
@@ -103,4 +103,4 @@ export interface PersonSummary {
   account_type: 'person' | 'agent';
   avatar_url: string;
   color: string;
-}
+};

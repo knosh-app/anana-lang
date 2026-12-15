@@ -359,9 +359,9 @@
       "source": "src/shared/types.ts",
       "destination": "packages/language/src/snapshot/types.ts",
       "sourceSHA256": "c88d4a29a4182a7932454a1923787c35495407a3610867601c57e49aff97af24",
-      "baseSnapshotSHA256": "eae018eed29ad46ed51ca0bd73a966a0b0a4bc9d468e12cb7e44596eef644677",
-      "snapshotSHA256": "eae018eed29ad46ed51ca0bd73a966a0b0a4bc9d468e12cb7e44596eef644677",
-      "selection": "Exact Page dependency types and PersonSummary fields (the source Pick<User> projection)."
+      "baseSnapshotSHA256": "999fc7f2b1b1c1ded38516ab21cf26d903d50e0e01dc57bec51850d675760222",
+      "snapshotSHA256": "999fc7f2b1b1c1ded38516ab21cf26d903d50e0e01dc57bec51850d675760222",
+      "selection": "Exact Page dependency types and PersonSummary type alias (the expanded source Pick<User> projection)."
     }
   ]
 }
