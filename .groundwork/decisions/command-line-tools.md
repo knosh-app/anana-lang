@@ -11,9 +11,13 @@ The user explicitly confirmed that both CLI packages target AnanaScript projects
 
 Lint performs static compiler diagnostics and never executes user code. It accepts paths (default `.`), `--json`, `--max-warnings N`, `--stdin`, `--stdin-filepath`, and optional `--config`. Exit codes are 0 for acceptable diagnostics, 1 for errors or an exceeded warning threshold, and 2 for usage, configuration, or I/O errors.
 
-Format defaults to check mode. `--check` reports whether selected files need formatting; `--write` updates them. Explicit stdin mode writes formatted text to stdout and does not support `--write`; it retains check-mode exit semantics (1 when formatting differs, 0 when unchanged). Formatting uses the language formatter's existing style.
+Format defaults to check mode. `--check` reports whether selected files need formatting; `--write` updates them. Explicit stdin mode writes formatted text to stdout and does not support `--write`; it retains check-mode exit semantics (1 when formatting differs, 0 when unchanged). Formatting uses the shared source-aware language formatter, with two-space indentation by default.
 
-An optional `anana.config.json` is discovered upward from the working directory. It supports `include` and `ignore` arrays and `lint.maxWarnings`. Configuration is JSON-only. Target ignores affect selected files; they do not remove imported sources from semantic context. Reuse `.ana` selection and nearest valid extension-manifest project semantics.
+An optional `anana.config.json` is discovered upward from the working directory. It supports `include` and `ignore` arrays, `lint.maxWarnings`, and an optional `format` object with optional `useTabs` and `tabWidth` fields. `useTabs` must be a boolean; `tabWidth` must be a positive safe integer. Configuration is JSON-only and rejects unknown fields and malformed values. Target ignores affect selected files; they do not remove imported sources from semantic context. Reuse `.ana` selection and nearest valid extension-manifest project semantics.
+
+The fmt-only flags `--use-tabs`, `--use-spaces`, and `--tab-width N` override the corresponding config fields for files and stdin. `--use-tabs` and `--use-spaces` are mutually exclusive. Explicit spaces override configured tabs. Precedence is CLI flags, then config, then shared formatter defaults. Lint accepts the shared `format` configuration but ignores it and rejects formatter-only flags.
+
+Editor formatting uses LSP request options as its authority: `insertSpaces` maps to `useTabs: !insertSpaces`, and `tabSize` maps to `tabWidth`. The language server does not discover CLI config or depend on the CLI workspace. Editors and command-line users can select matching indentation without separate formatter implementations.
 
 ## Reason
 

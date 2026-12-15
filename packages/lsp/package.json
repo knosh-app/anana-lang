@@ -1,6 +1,6 @@
 {
   "name": "@knosh/anana-lsp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The AnanaScript language server",
   "type": "module",
   "license": "MIT",

@@ -17,7 +17,7 @@ Use the language ID `ananascript` for `.ana` files. The bundled VS Code client u
 - Semantic tokens, folding, and comment-preserving formatting.
 - Unsaved source overlays, file watching, import updates, and deletion handling.
 
-Navigation uses lexical declaration identity and the compiler's type/module graph. Built-in APIs have hover and completion metadata but no editable source definition. Rename rejects invalid identifiers and binding capture. Formatting keeps the existing printer for comment-free source; source with comments uses indentation-only formatting to retain comments exactly. Both paths retain the document's line-ending style, including CRLF.
+Navigation uses lexical declaration identity and the compiler's type/module graph. Built-in APIs have hover and completion metadata but no editable source definition. Rename rejects invalid identifiers and binding capture. Formatting lays out the original source tokens while preserving authored syntax, literal values, comments, and the document's line-ending style, including CRLF. It respects the editor's LSP `insertSpaces` and `tabSize` settings. CLI configuration does not override editor settings.
 
 ## Projects
 

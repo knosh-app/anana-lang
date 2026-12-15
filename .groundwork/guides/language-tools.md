@@ -10,15 +10,17 @@ The snapshot contains separate static-tooling and isolated conformance-evaluator
 
 Entry: `SemanticProject`, `analyzeDocument`, and `formatDocument` from `packages/language/src/index.ts`.
 
-`bun test packages/language/test/project.test.ts` asserts these selected behaviours:
+`bun test packages/language/test` asserts these selected behaviours:
 
 - Cross-file module definitions and rename edits preserve lexical identity.
 - Shadowed locals, named arguments, type fields, record fields, import aliases, and annotations resolve to the expected declarations.
 - Imported diagnostics retain their source path and UTF-16 offsets.
 - Incomplete sources provide inferred-property, import, and scene-property completions, plus hover and signature help.
-- Formatting preserves comments, CRLF and multiline string values, supported escapes, mixed markup text boundaries, type-field separators, and authored type names; it rejects syntax recovery and remains idempotent.
+- Formatting lays out original lexer tokens using parser spans. It preserves comments, CRLF and multiline string values, interpolation, quoted attributes, constructors, implicit fragments, optional empty parameter lists, mixed markup text boundaries, type-field separators and authored type names. It normalizes spacing and indentation (two spaces by default), groups imports and state, retains short expressions and authored multiline containers, rejects syntax recovery and remains idempotent. The optional third `FormatOptions` argument selects `useTabs` and positive integer `tabWidth`; the nested-scene cases assert two/four-space and tab output, preserved literal/comment tabs, invalid-width errors and idempotence. The full-scene golden case in `project.test.ts` asserts actual readable output. The [snapshot decision](../decisions/snapshot-compatibility.md) records why the public formatter uses this adapter.
 
 These are authoring checks against the extracted engine. They do not execute the full Anana application or establish every language semantic rule. Review [snapshot provenance](../../packages/language/provenance.json) and [the compatibility decision](../decisions/snapshot-compatibility.md) when claiming source compatibility.
+
+The CLI resolves indentation per field from explicit flags, then `anana.config.json` `format.useTabs` and `format.tabWidth`, then the shared defaults of spaces and width 2. Editor formatting uses `insertSpaces` and `tabSize` from the LSP request instead of CLI config. The [CLI decision](../decisions/command-line-tools.md) records this boundary; the [CLI journey](distribution.md#cli-contract-journey) checks config and flag precedence.
 
 ## Project discovery
 
@@ -67,5 +69,7 @@ The judge obtains the reviewed-source fingerprint with `bun .groundwork/scripts/
 ## Protocol review
 
 Build first, then run `bun packages/lsp/scripts/stdio-check.ts`. The driver starts `packages/lsp/dist/server.cjs` with Node against isolated `.ana` files. It exercises initialization, completion, hover, signature help, definition, references, cross-file and shadowed rename, formatting, symbols, semantic tokens, folding, changed-document UTF-16 diagnostics, filesystem changes and deletion, shutdown, and Node IPC initialization.
+
+Formatting assertions request four spaces and tabs through `insertSpaces` and `tabSize`, then inspect the returned source indentation. The server maps these values directly to the shared formatter's `useTabs` and `tabWidth` options.
 
 The driver writes `lsp-journey.json` in `GROUNDWORK_EVIDENCE_DIR` with the server path and asserted observations. Groundwork also retains its command output. The release plan binds both build and protocol checks so the protocol journey follows the build. Inspect that evidence separately from workspace API tests and [packed-consumer startup checks](distribution.md#packed-node-consumers).

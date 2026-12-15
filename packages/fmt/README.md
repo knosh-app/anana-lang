@@ -16,6 +16,8 @@ cat main.ana | npx anana-fmt --stdin --stdin-filepath ./main.ana
 
 - `--check` is the explicit default.
 - `--write` formats selected files in place. It cannot be combined with `--check` or `--stdin`.
+- `--use-tabs` and `--use-spaces` select indentation and override config. Choose one; they cannot be combined.
+- `--tab-width N` sets a positive integer indentation width and overrides config.
 - `--config PATH` selects a JSON config file.
 - `--stdin` reads source explicitly and emits formatted source on stdout. It returns `1` if formatting differs, or `0` if it is already formatted. Diagnostics go to stderr. Invalid source produces no formatted output.
 - `--stdin-filepath PATH` requires `--stdin`. It supplies a `.ana` file label and project/import context. The file need not exist. Without it, stdin is a standalone `<stdin>` document.
@@ -23,7 +25,7 @@ cat main.ana | npx anana-fmt --stdin --stdin-filepath ./main.ana
 
 The shared formatter validates source and output before a write. Invalid source is reported, not silently skipped or overwritten. Valid selected files can still be written when another file fails. A syntax error in the loaded source-set context can prevent formatting. Type and effect diagnostics are checked separately by `anana-lint`.
 
-The formatter preserves comments and the source's line-ending convention. For files with comments, it normalizes indentation and surrounding whitespace rather than reprinting the program. It does not promise byte-for-byte preservation of comment whitespace. Repeated formatting is stable. There are no style configuration options. Formula files are not supported.
+The formatter preserves comments and the source's line-ending convention. It lays out the original source tokens and normalizes indentation and surrounding whitespace. It does not promise byte-for-byte preservation of comment whitespace. Repeated formatting is stable. Formula files are not supported.
 
 ## Configuration and selection
 
@@ -33,11 +35,18 @@ The tool searches upward from the current directory for `anana.config.json`. `--
 {
   "include": ["**/*.ana"],
   "ignore": ["fixtures/**"],
-  "lint": { "maxWarnings": 0 }
+  "lint": { "maxWarnings": 0 },
+  "format": { "useTabs": false, "tabWidth": 2 }
 }
 ```
 
 Both CLIs share this config. The optional `lint.maxWarnings` field affects only `anana-lint`. `include` defaults to `["**/*.ana"]` and `ignore` to `[]`. Patterns use forward slashes and resolve from the config directory, or from the current directory when no config exists. Use `ignore` for exclusions rather than leading `!` patterns. Explicit CLI paths resolve from the current directory. Config filters narrow those targets too. The default include accepts explicit `.ana` files outside the current directory.
+
+The optional `format` object affects only `anana-fmt`. `useTabs` must be a boolean and `tabWidth` must be a positive safe integer. Both fields are optional. The defaults are spaces with width 2. With spaces, `tabWidth` sets the number of spaces per indentation level. With tabs, each level uses one tab; the tab's displayed width is controlled by the editor.
+
+CLI flags override config values individually for both files and stdin. For example, `anana-fmt --write --use-spaces --tab-width 4 .` uses four spaces even when config selects tabs. Without a CLI override, the config value applies; without either, the shared formatter default applies.
+
+Editor formatting uses the editor's `insertSpaces` and `tabSize` settings sent through the language server protocol. It does not read `anana.config.json`. Set editor indentation to match the CLI config when you want the same output.
 
 Discovery excludes `.git`, `node_modules`, `.groundwork`, `dist`, `build`, `.cache`, and symlinks. It formats selected `.ana` files only. Imported dependencies remain available for source validation but are not written unless selected. Missing paths, excluded explicit files, and inputs with no matching source are errors.
 

@@ -8,7 +8,7 @@
       "covers": ["snapshot-integrity"]
     },
     "semantic-authoring": {
-      "command": "bun test packages/language/test/project.test.ts",
+      "command": "bun test packages/language/test",
       "expect": "Selected lexical navigation, rename, recovery completion, diagnostics, hover, signatures, and formatting cases behave as asserted",
       "paths": ["packages/language/**", "tsconfig.json", "bun.lock"],
       "covers": ["semantic-authoring"]

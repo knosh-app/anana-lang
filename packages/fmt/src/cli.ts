@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync, writeFileSync } from 'node:fs';
-import { formatDocument, type Diagnostic } from '@anana/language';
+import { formatDocument, type Diagnostic, type FormatOptions } from '@anana/language';
 import {
   argumentsFor, createWorkspace, discover, errorMessage, fileLabel, fileURI, helpFor, humanDiagnostic,
   loadProject, outputDiagnostic, readConfig, readStdin, sortedDiagnostics, sourcesFor, stdinTarget,
@@ -14,10 +14,10 @@ interface Formatted {
   diagnostics: OutputDiagnostic[];
 }
 
-function format(state: ProjectState, uri: string, cwd: string): Formatted {
+function format(state: ProjectState, uri: string, cwd: string, options: FormatOptions): Formatted {
   const sources = sourcesFor(state, uri);
   const original = sources.files[sources.entry]!;
-  try { return { original, formatted: formatDocument(original, sources), diagnostics: [] }; }
+  try { return { original, formatted: formatDocument(original, sources, options), diagnostics: [] }; }
   catch (error) {
     if (!(error instanceof Error) || error.name !== 'ScriptError' || !('diagnostics' in error) || !Array.isArray(error.diagnostics)) throw error;
     const diagnostics: Diagnostic[] = error.diagnostics;
@@ -42,6 +42,10 @@ async function fmt(args: string[]): Promise<number> {
   if (options.version) { console.log(version); return 0; }
   const cwd = realpathSync(process.cwd());
   const config = readConfig(cwd, options.config);
+  const formatOptions: FormatOptions = {
+    useTabs: options.useTabs ?? config.format?.useTabs,
+    tabWidth: options.tabWidth ?? config.format?.tabWidth,
+  };
   if (options.stdin) {
     const target = stdinTarget(cwd, options.stdinFilepath);
     const source = await readStdin();
@@ -50,7 +54,7 @@ async function fmt(args: string[]): Promise<number> {
     const workspace = createWorkspace({ files, directories: [] });
     try {
       workspace.open(target.uri, source);
-      const result = format(loadProject(workspace, target.uri), target.uri, cwd);
+      const result = format(loadProject(workspace, target.uri), target.uri, cwd, formatOptions);
       if (result.formatted === undefined) { printDiagnostics(result.diagnostics); return 1; }
       process.stdout.write(result.formatted);
       return Number(result.formatted !== source);
@@ -64,7 +68,7 @@ async function fmt(args: string[]): Promise<number> {
   try {
     for (const file of selection.files) {
       const uri = fileURI(file);
-      const result = format(loadProject(workspace, uri), uri, cwd);
+      const result = format(loadProject(workspace, uri), uri, cwd, formatOptions);
       if (result.formatted === undefined) {
         invalid++;
         diagnostics.push(...result.diagnostics);

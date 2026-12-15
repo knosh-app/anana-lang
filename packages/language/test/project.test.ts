@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { SemanticProject, analyzeDocument, analyzeScript, formatDocument, parseScript, ScriptError } from '../src';
+import { SemanticProject, analyzeDocument, analyzeScript, formatDocument, parseScript, ScriptError, type FormatOptions } from '../src';
 
 test('declarations, shadowed locals, named arguments and cross-file modules have lexical identity', () => {
   const files = {
@@ -115,11 +115,173 @@ test('formatting refuses syntax recovery with a located error', () => {
   expect((failure as ScriptError).diagnostics[0]).toMatchObject({ path: 'main.ana', line: 1, column: 8, severity: 'error' });
 });
 
+test('formatting a full scene preserves authored syntax and gives nested code a readable layout', () => {
+  const source = `let{Money}=@import("std.data")
+let{command}=@import("core.triggers")
+let ui=@import("core.ui")
+type Entry {amount:Money,note:Text?}
+component Labels(amount:Money) {
+<ui.Text value="Budget"/>
+<ui.Text value="{amount}"/>
+}
+scene Budget on command("Budget") {
+state budget:Money=Money(5000) with persist
+state spent:Money=Money(0) with persist
+
+action remaining():Money {budget-spent}
+view {
+// Keep this explanation.
+let left=if spent>Money(0){budget-spent}else{budget}
+let entry=Entry {
+amount:left,
+note:"https://example.test/{left}"
+}
+<ui.Panel title="Budget"
+description={entry.note}>
+<Labels amount={left}/>
+<ui.Text value={ [1,2].map((value)=>{
+let next=value+1
+next*2 // Keep this calculation.
+}) }/>
+</ui.Panel>
+}
+}`;
+  const expected = `let { Money } = @import("std.data")
+let { command } = @import("core.triggers")
+let ui = @import("core.ui")
+
+type Entry {
+  amount: Money,
+  note: Text?
+}
+
+component Labels(amount: Money) {
+  <ui.Text value="Budget" />
+  <ui.Text value="{amount}" />
+}
+
+scene Budget on command("Budget") {
+  state budget: Money = Money(5000) with persist
+  state spent: Money = Money(0) with persist
+
+  action remaining(): Money { budget - spent }
+
+  view {
+    // Keep this explanation.
+    let left = if spent > Money(0) { budget - spent } else { budget }
+    let entry = Entry {
+      amount: left,
+      note: "https://example.test/{left}"
+    }
+    <ui.Panel
+      title="Budget"
+      description={entry.note}
+    >
+      <Labels amount={left} />
+      <ui.Text
+        value={[1, 2].map((value) => {
+          let next = value + 1
+          next * 2 // Keep this calculation.
+        })}
+      />
+    </ui.Panel>
+  }
+}
+`;
+  expect(formatDocument(source)).toBe(expected);
+  expect(formatDocument(expected)).toBe(expected);
+});
+
+test('formatting preserves separators and lays out logical operands, conditional branches and callback heads', () => {
+  const source = `action label(ready: Boolean) {
+let values=[{a:1;b:2}]
+let result=true and(false or true)
+let other=false or(true and false)
+let message=if ready { "Choose a repository with public releases before you continue." } else { "The selected repository has no releases in the requested channel." }
+let hint=if ready {
+"Ready"
+} else { "Choose repository" }
+send(message,on_done:(value)=>{
+let next=value+1
+next
+})
+}`;
+  const expected = `action label(ready: Boolean) {
+  let values = [{ a: 1; b: 2 }]
+  let result = true and (false or true)
+  let other = false or (true and false)
+  let message = if ready {
+    "Choose a repository with public releases before you continue."
+  } else {
+    "The selected repository has no releases in the requested channel."
+  }
+  let hint = if ready {
+    "Ready"
+  } else { "Choose repository" }
+  send(message, on_done: (value) => {
+    let next = value + 1
+    next
+  })
+}
+`;
+  expect(formatDocument(source)).toBe(expected);
+  expect(formatDocument(expected)).toBe(expected);
+});
+
 test('formatting keeps mixed markup text boundaries and remains idempotent', () => {
   const source = 'let ui = @import("core.ui")\nscene Greeting { view { <ui.Text>Hello {empty} world</ui.Text> } }';
   const formatted = formatDocument(source);
   expect(formatted).toContain('<ui.Text>Hello {empty} world</ui.Text>');
   expect(formatDocument(formatted)).toBe(formatted);
+});
+
+test.each([
+  ['two spaces', { useTabs: false, tabWidth: 2 }, '  '],
+  ['four spaces', { useTabs: false, tabWidth: 4 }, '    '],
+  ['tabs at width two', { useTabs: true, tabWidth: 2 }, '\t'],
+  ['tabs at width four', { useTabs: true, tabWidth: 4 }, '\t'],
+] as const)('formatting uses %s for nested syntax and preserves literal/comment tabs', (_name, settings, unit) => {
+  const options: FormatOptions = Object.freeze(settings);
+  const source = `let ui=@import("core.ui")
+scene Example {
+state label:Text="Left\tRight"
+action update() {
+if label!="" {
+label="Next\tvalue" // Keep\tthis.
+}
+}
+view {
+<ui.Panel>
+<ui.Text value="{label}"/>
+</ui.Panel>
+}
+}`;
+  const expected = `let ui = @import("core.ui")
+
+scene Example {
+${unit}state label: Text = "Left\tRight"
+
+${unit}action update() {
+${unit.repeat(2)}if label != "" {
+${unit.repeat(3)}label = "Next\tvalue" // Keep\tthis.
+${unit.repeat(2)}}
+${unit}}
+
+${unit}view {
+${unit.repeat(2)}<ui.Panel>
+${unit.repeat(3)}<ui.Text value="{label}" />
+${unit.repeat(2)}</ui.Panel>
+${unit}}
+}
+`;
+  expect(formatDocument(source, undefined, options)).toBe(expected);
+  expect(formatDocument(expected, undefined, options)).toBe(expected);
+});
+
+test('formatting reports invalid indentation widths clearly', () => {
+  for (const tabWidth of [0, -1, 1.5, Infinity, NaN]) {
+    expect(() => formatDocument('let value = 1', undefined, { tabWidth })).toThrow('tabWidth must be a positive integer.');
+  }
 });
 
 test('formatting quotes only supported escapes and preserves raw control values', () => {

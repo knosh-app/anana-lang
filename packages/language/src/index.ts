@@ -15,4 +15,4 @@ export { scenePreferenceTypes } from './snapshot/ananascript/authoring';
 export { extensionManifestSchema } from './snapshot/extensions';
 export { formulaFunctions } from './snapshot/formulas-functions';
 export { SemanticProject, type NamedSymbol, type Occurrence, type ParsedFile } from './project';
-export { formatDocument } from './formatting';
+export { formatDocument, type FormatOptions } from './formatting';

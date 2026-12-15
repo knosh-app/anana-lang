@@ -1,10 +1,17 @@
-import { formatScript } from './snapshot/ananascript/formatter';
+import { layoutSource, type FormatOptions } from './source-layout';
 import { parseScript, parseScriptForAuthoring } from './snapshot/ananascript/parser';
 import { diagnostic, ScriptError } from './snapshot/ananascript/errors';
 import type { ScriptProgram, ScriptSourceSet, ModuleDeclaration } from './snapshot/ananascript/types';
 
-/** Strict, value-preserving formatting. Failures carry located ScriptError diagnostics. */
-export function formatDocument(source: string, sources?: ScriptSourceSet): string {
+export type { FormatOptions } from './source-layout';
+
+/** Strict, value-preserving formatting. Invalid options throw RangeError; syntax/meaning failures carry ScriptError diagnostics. */
+export function formatDocument(source: string, sources?: ScriptSourceSet, options: FormatOptions = {}): string {
+  const tabWidth = options.tabWidth === undefined ? 2 : options.tabWidth;
+  if (!Number.isSafeInteger(tabWidth) || tabWidth < 1) {
+    throw new RangeError('tabWidth must be a positive integer.');
+  }
+  const useTabs = options.useTabs ?? false;
   const entry = sources?.entry ?? 'main.ana';
   const input = { entry, files: { ...sources?.files, [entry]: source } };
   const original = parseScript(input);
@@ -13,8 +20,7 @@ export function formatDocument(source: string, sources?: ScriptSourceSet): strin
   let formatted: string;
   let checked: ScriptProgram;
   try {
-    if (parsed.comments.length) formatted = indentWithComments(source, parsed, eol);
-    else formatted = formatScript(original).replace(/\r\n|\r|\n/g, eol);
+    formatted = layoutSource(source, parsed, eol, { useTabs, tabWidth });
     checked = parseScript({ ...input, files: { ...input.files, [entry]: formatted } });
   } catch (error) {
     if (!(error instanceof ScriptError)) throw error;
@@ -51,27 +57,4 @@ function meaning(value: unknown): unknown {
     result.items = items.sort((left, right) => left.from - right.from).map(meaning);
   }
   return result;
-}
-
-function indentWithComments(source: string, parsed: ReturnType<typeof parseScriptForAuthoring>, eol: string): string {
-  const lines = [...source.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter((line) => line[0].length);
-  let depth = 0;
-  const formatted = lines.map((match) => {
-    const line = match[1]!;
-    const start = match.index;
-    const end = start + match[0].length;
-    const tokens = parsed.tokens.filter((token) => token.from >= start && token.from < end && token.kind !== 'semi');
-    const leadingClose = tokens[0]?.kind === 'symbol' && ['}', ']', ')'].includes(tokens[0].text);
-    const indent = Math.max(0, depth - Number(leadingClose));
-    for (const token of tokens) {
-      if (token.kind !== 'symbol') continue;
-      if (['{', '[', '('].includes(token.text)) depth++;
-      if (['}', ']', ')'].includes(token.text)) depth = Math.max(0, depth - 1);
-    }
-    // A multiline string/comment body is authored text, not indentation trivia.
-    const insideText = [...parsed.tokens, ...parsed.comments].some((range) => range.from < start && range.to > start);
-    if (insideText || !line.trim()) return match[0];
-    return '  '.repeat(indent) + line.trimStart() + match[2];
-  }).join('');
-  return /[\r\n]$/.test(formatted) ? formatted : formatted + eol;
 }

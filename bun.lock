@@ -22,7 +22,7 @@
     },
     "packages/fmt": {
       "name": "@knosh/anana-fmt",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "bin": {
         "anana-fmt": "dist/cli.cjs",
       },
@@ -40,7 +40,7 @@
     },
     "packages/lint": {
       "name": "@knosh/anana-lint",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "bin": {
         "anana-lint": "dist/cli.cjs",
       },
@@ -51,7 +51,7 @@
     },
     "packages/lsp": {
       "name": "@knosh/anana-lsp",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "bin": {
         "anana-lsp": "dist/server.cjs",
       },
@@ -70,7 +70,7 @@
     },
     "packages/vscode": {
       "name": "@knosh/anana-vscode",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "bin": {
         "anana-vscode": "./bin/anana-vscode.cjs",
       },

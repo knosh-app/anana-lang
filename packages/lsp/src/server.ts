@@ -187,7 +187,10 @@ connection.onDocumentFormatting((params) => {
   if (!ctx) return [];
   try {
     const source = ctx.document.getText();
-    const formatted = formatDocument(source, { ...ctx.project.sources, entry: ctx.path });
+    const formatted = formatDocument(source, { ...ctx.project.sources, entry: ctx.path }, {
+      useTabs: !params.options.insertSpaces,
+      tabWidth: params.options.tabSize,
+    });
     if (formatted === source) return [];
     return [{ range: range(ctx.document, { from: 0, to: source.length }), newText: formatted }];
   } catch (error) { connection.console.warn(`Formatting unavailable: ${String(error)}`); return []; }

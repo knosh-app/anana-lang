@@ -128,6 +128,10 @@ try {
   check(innerRename.changes[uri].length === 2 && innerRename.changes[uri].every((edit: any) => edit.range.start.line === 2), 'Shadowed rename changes only the inner binding');
   const formatted = await client.request('textDocument/formatting', { textDocument: { uri }, options: { tabSize: 2, insertSpaces: true } });
   check(formatted.length === 1 && formatted[0].newText.includes('action run'), 'Formatting returns a complete valid edit');
+  const formattedSpaces = await client.request('textDocument/formatting', { textDocument: { uri }, options: { tabSize: 4, insertSpaces: true } });
+  check(formattedSpaces.length === 1 && /\n {4}if true\b/.test(formattedSpaces[0].newText), 'Formatting uses the editor four-space indentation setting');
+  const formattedTabs = await client.request('textDocument/formatting', { textDocument: { uri }, options: { tabSize: 4, insertSpaces: false } });
+  check(formattedTabs.length === 1 && /\n\tif true\b/.test(formattedTabs[0].newText), 'Formatting uses the editor tab indentation setting');
   const symbols = await client.request('textDocument/documentSymbol', { textDocument: { uri } });
   check(symbols.some((symbol: any) => symbol.name === 'run'), 'Document symbols include actions');
   const tokens = await client.request('textDocument/semanticTokens/full', { textDocument: { uri } });

@@ -1,12 +1,14 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import picomatch from 'picomatch';
+import type { FormatOptions } from '@anana/language';
 
 export interface Config {
   root: string;
   include: string[];
   ignore: string[];
   maxWarnings?: number;
+  format?: FormatOptions;
 }
 
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -17,6 +19,20 @@ function object(value: unknown, label: string): Record<string, unknown> {
 function knownKeys(value: Record<string, unknown>, keys: string[], label: string) {
   const unknown = Object.keys(value).filter(key => !keys.includes(key));
   if (unknown.length) throw new Error(`Unknown ${label} field: ${unknown.join(', ')}.`);
+}
+
+function formatOptions(value: unknown): FormatOptions | undefined {
+  if (value === undefined) return;
+  const format = object(value, 'format');
+  knownKeys(format, ['useTabs', 'tabWidth'], 'format');
+  const { useTabs, tabWidth } = format;
+  if (useTabs !== undefined && typeof useTabs !== 'boolean') {
+    throw new Error('format.useTabs must be a boolean.');
+  }
+  if (tabWidth !== undefined && (typeof tabWidth !== 'number' || !Number.isSafeInteger(tabWidth) || tabWidth < 1)) {
+    throw new Error('format.tabWidth must be a positive safe integer.');
+  }
+  return { useTabs, tabWidth };
 }
 
 export function matcher(patterns: string[]): (path: string) => boolean {
@@ -60,7 +76,7 @@ export function readConfig(cwd: string, explicit?: string): Config {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Config must be a regular JSON file, not a symlink.');
     const config = object(JSON.parse(readFileSync(path, 'utf8')), 'Config');
-    knownKeys(config, ['include', 'ignore', 'lint'], 'config');
+    knownKeys(config, ['include', 'ignore', 'lint', 'format'], 'config');
     let maxWarnings: number | undefined;
     if (config.lint !== undefined) {
       const lint = object(config.lint, 'lint');
@@ -77,6 +93,7 @@ export function readConfig(cwd: string, explicit?: string): Config {
       include: patterns(config.include, 'include', ['**/*.ana']),
       ignore: patterns(config.ignore, 'ignore', []),
       maxWarnings,
+      format: formatOptions(config.format),
     };
   } catch (error) {
     throw new Error(`Cannot load config ${path}: ${errorMessage(error)}`);
