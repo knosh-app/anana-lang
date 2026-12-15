@@ -12,14 +12,14 @@ The private snapshot also includes the portable AnanaScript and Formula evaluato
 
 The extraction keeps portable fragments of extension validation, scene tree types, calendar validation, and the exact `hasHiddenPageRemoval` predicate used by Formula reference resolution. It keeps the exact Page property/schema/options/hidden-removal contracts and the PersonSummary field projection used by Formula context types. These fragments cut imports into unrelated app and server files. Each selection is recorded in the manifest.
 
-## Authoring additions
+## Local corrections and authoring additions
 
-`patches/authoring.patch` records changes to the extracted files:
+`patches/authoring.patch` records local changes to the extracted files. In 0.1.4 it includes bounded parser/type-checker corrections for optional access, lexical `try` scope, callback indices, and writable-place facts, as well as authoring metadata. Strict parsing now diagnoses unterminated quoted strings; incomplete or otherwise invalid brace expressions such as `"{a b}"` remain literal text as documented. These observable parsing/type-checking corrections retain the pinned upstream revision and do not modify interpreter or host code. Accepted embedded tokens/comments remain separate from the top-level formatter streams, while recovered interpolation metadata is query-only. See the [compatibility decision](../../.groundwork/decisions/snapshot-compatibility.md#baseline-succession) and permanent [compiler](test/compiler-support.test.ts), [navigation](test/navigation-support.test.ts), and [authoring](test/authoring-context.test.ts) regression assertions. Other authoring additions include:
 
 - Binding facts expose declaration origins. Narrowed scopes retain those identities.
 - Document queries expose parsed syntax and semantic facts to the project index.
 - Diagnostics retain original file paths and UTF-16 offsets.
-- All files use recovery for authoring; strict compiler diagnostics remain unchanged.
+- All files use recovery for authoring; recovered query metadata stays separate from strict compiler diagnostics.
 - Entry-file queries filter multi-file facts by path.
 - Symbol queries use lexical scope and inferred identities before graph fallback.
 - Type completions use intrinsic names and lexically imported/declared types.
@@ -27,7 +27,7 @@ The extraction keeps portable fragments of extension validation, scene tree type
 - Duplicate declarations remain recoverable for editor queries.
 - The printer retains mixed markup text boundaries and uses the language's supported text escapes.
 
-`src/project.ts` indexes these facts for navigation and rename. `src/formatting.ts` strictly parses input and output and rejects a changed AST meaning with a located `ScriptError`. It preserves literal values, markup text, import specifiers, and declaration/statement order. Commented files use leading-indentation edits that retain comment content and multiline quoted values. Neither changes runtime execution semantics. Built-ins retain metadata but have no source-editable definition. Structural field navigation follows declared type or inferred record identity; it does not merge unrelated records because their fields have the same spelling.
+`src/project.ts` indexes these facts for navigation and rename. `src/formatting.ts` strictly parses input and output and rejects a changed AST meaning with a located `ScriptError`. `src/source-layout.ts` lays out original source tokens and comments for all documents. It preserves authored syntax, literal spelling, comment content, markup text values, import specifiers, and declaration/statement order. The formatter's meaning-preservation guarantee applies under the current parser and is separate from the compiler corrections above. Built-ins retain metadata but have no source-editable definition. Structural field navigation follows declared type or inferred record identity; it does not merge unrelated records because their fields have the same spelling.
 
 ## Update and drift checks
 

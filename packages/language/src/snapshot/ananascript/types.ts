@@ -21,6 +21,8 @@ export interface ScriptType {
   /** Action input types; args[0] remains the result type. */
   parameters?: ScriptType[];
   fields?: Record<string, ScriptType>;
+  /** Authored structural field names, retained for source navigation. */
+  fieldRanges?: Record<string, SourceRange>;
   /** Literal union member, such as the choice `"Done"`. */
   literal?: string | number | boolean;
   /** Analyzer provenance for formula snapshots, never a permission grant. */

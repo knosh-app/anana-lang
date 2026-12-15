@@ -195,13 +195,6 @@ function receiverReference(): string {
       result += '\n';
     }
   }
-  const replacement = hostCatalogue.find((contract) => contract.name === 'replace');
-  if (!replacement) throw new Error('Missing Text replacement compatibility contract.');
-  result += '## Text replacement compatibility receiver\n\n' +
-    'The baseline interpreter additionally accepts Text `.replace(pattern, replacement)`. ' +
-    'This lowering uses the raw replacement contract but is absent from the editor receiver-signature list. ' +
-    'The explicit imported `std.regex.replace` is the fully described module spelling.\n\n' +
-    `\`\`\`text\n${signature('receiver.replace', { ...replacement, parameters: replacement.parameters.slice(1) })}\n\`\`\`\n\n`;
   return result;
 }
 

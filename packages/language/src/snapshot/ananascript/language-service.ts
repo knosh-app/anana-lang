@@ -6,12 +6,21 @@ import {
   type SemanticFacts,
 } from './analyzer';
 import { resolveType, typeText } from './ast';
+import { typeSource } from './type-resolution';
 import {
   entrySource,
   scriptModuleGraph,
   adoptModuleGraph,
 } from './authoring';
 import { type } from './catalogue';
+import {
+  contextualDocumentation,
+  contextualSignatures,
+  contextualWords,
+  hookPhases,
+  sceneModifiers,
+  type ContextualWord,
+} from '../../contextual-words';
 import { builtinModuleSpecifiers, getBuiltinModule } from './modules';
 import {
   intrinsicAnnotationTypes,
@@ -26,11 +35,16 @@ import {
   type ScriptToken,
 } from './parser';
 import { memberFields, methodSignatures, type CallableSignature } from './signatures';
-import { sceneCatalogue } from './scene-catalogue';
+import { sceneCatalogue, type SceneComponentDefinition } from './scene-catalogue';
 import { normalizeScriptSource } from './source-set';
 import type {
   AnalysisOptions,
+  Declaration,
   Diagnostic,
+  LoadDeclaration,
+  ModuleDeclaration,
+  SceneDeclaration,
+  StateDeclaration,
   Expression,
   HostParameter,
   ScriptProgram,
@@ -40,6 +54,13 @@ import type {
   SourceRange,
   Step,
 } from './types';
+
+export {
+  contextualDocumentation,
+  contextualSignatures,
+  contextualWords,
+  type ContextualWord,
+} from '../../contextual-words';
 
 export type ScriptCompletionKind =
   | 'variable'
@@ -94,11 +115,13 @@ const constants: Record<string, ScriptType> = {
 };
 // The engine's intrinsic annotation vocabulary; native host types need a core.types import.
 const builtinTypes = [...intrinsicAnnotationTypes];
+const activationDocumentation =
+  'Named static activation options passed to the host as inert metadata: activation(name: value, ...). Each option is named once; values are static literals, imported constructors, or declaration descriptors. The host defines which option names it accepts.';
 const keywordDocumentation: Record<string, string> = {
   type: 'Declare a record shape or a type alias.',
   action: 'Declare a reusable action with typed inputs and an optional result type.',
   automation: 'Declare a triggered automation.',
-  on: 'Introduce an automation trigger.',
+  on: 'Introduce the trigger of an automation or scene.',
   where: 'Check a pure condition before an automation starts.',
   let: 'Declare a mutable local value.',
   if: 'Choose a block using a Boolean condition.',
@@ -121,8 +144,8 @@ const keywordDocumentation: Record<string, string> = {
   stop: 'End the run.',
   skip: 'Continue with the next loop item.',
   break: 'Exit the current loop.',
-  with: 'Introduce automation activation options.',
-  activation: 'Configure who the automation runs as.',
+  with: 'Introduce automation activation options, or scene state and load modifiers.',
+  activation: activationDocumentation,
   and: 'Require both Boolean conditions.',
   or: 'Require either Boolean condition.',
   not: 'Negate a Boolean condition.',
@@ -142,11 +165,16 @@ const keywordDocumentation: Record<string, string> = {
 };
 
 const contains = (range: SourceRange, offset: number) => range.from <= offset && offset <= range.to;
+/** Hover targets the character under the pointer, then a range ending at the pointer. */
+const underPointer = <T extends SourceRange>(items: readonly T[], offset: number) =>
+  items.find((item) => item.from <= offset && offset < item.to) ??
+  items.find((item) => item.from < item.to && item.to === offset);
 const width = (range: SourceRange) => range.to - range.from;
 const signatureLabel = (signature: CallableSignature) =>
-  `${signature.name}(${signature.parameters.map(parameterLabel).join(', ')}) → ${typeText(signature.output)}`;
+  `${signature.name}(${signature.parameters.map(parameterLabel).join(', ')}) → ${typeSource(signature.output)}`;
+// API labels keep importable source names (DocumentRef, Percentage), not diagnostic aliases.
 const parameterLabel = (parameter: HostParameter) =>
-  `${parameter.name}${parameter.optional ? '?' : ''}: ${typeText(parameter.type)}`;
+  `${parameter.name}${parameter.optional ? '?' : ''}: ${typeSource(parameter.type)}`;
 const code = (text: string) => `\`\`\`ananascript\n${text}\n\`\`\``;
 
 interface CallContext {
@@ -208,7 +236,9 @@ class Document implements ScriptDocument {
   private readonly graph?: ScriptModuleGraph;
   readonly facts: SemanticFacts;
   private readonly expressions: ExpressionFact[];
+  private readonly queryExpressions: ExpressionFact[];
   private readonly functions: CallableSignature[];
+  private readonly contextual: ContextualWord[];
 
   constructor(input: ScriptSourceInput, options: AnalysisOptions) {
     this.source = entrySource(input);
@@ -217,12 +247,16 @@ class Document implements ScriptDocument {
     this.diagnostics = analyzeScript(input, options).diagnostics;
     this.parsed = parseScriptForAuthoring(this.source);
     this.program = linkedProgram(this.parsed.program, this.sources);
-    this.facts = analyzeScriptForAuthoring(this.program, options);
+    const recovered = this.parsed.interpolations.filter((item) => item.recovered).map((item) => item.expression);
+    this.facts = analyzeScriptForAuthoring(this.program, options, recovered);
     // Semantic queries use the analyzer's own graph, not a second link of the same sources.
     this.graph = this.facts.graph
       ? adoptModuleGraph(this.facts.graph)
       : scriptModuleGraph(this.program);
-    this.expressions = [...this.facts.expressions.values()].filter((fact) => (fact.node.path ?? entry) === entry);
+    const local = [...this.facts.expressions.values()].filter((fact) => (fact.node.path ?? entry) === entry);
+    // Recovered interpolation facts serve completion queries only, never hover or identity.
+    this.queryExpressions = local;
+    this.expressions = local.filter((fact) => !fact.recovered);
     // Only user declarations are ambient; built-ins arrive through imports.
     const sceneFunctions: CallableSignature[] = this.parsed.program.declarations.flatMap(
       (declaration) => {
@@ -242,6 +276,7 @@ class Document implements ScriptDocument {
       },
     );
     this.functions = [...this.facts.actions, ...sceneFunctions];
+    this.contextual = contextualWords(this.parsed.program, this.parsed.tokens);
   }
 
   completionAt(position: number): ScriptCompletion[] {
@@ -255,9 +290,7 @@ class Document implements ScriptDocument {
     const destructured = this.destructureCompletions(offset, range);
     if (destructured) return destructured;
     const member = this.memberAt(offset);
-    if (member) return this.memberCompletions(member, range);
-    if (this.parsed.typeRanges.some((item) => contains(item, offset)))
-      return this.typeCompletions(range);
+    if (member) return this.memberCompletions(member, range, !!this.activationAt(offset));
     const preceding = this.parsed.tokens.filter(
       (token) => token.to <= range.from && token.kind !== 'eof',
     );
@@ -279,13 +312,21 @@ class Document implements ScriptDocument {
       ];
     }
 
-    const call = this.callAt(offset);
+    if (this.inTypePosition(offset)) return this.typeCompletions(range);
+    const contextual = this.contextualCompletions(offset, range);
+    if (contextual) return contextual;
+    const activation = this.activationAt(offset);
+    // Option names are host-defined, so only the value position has suggestions.
+    if (activation) return activation.value ? this.activationValueCompletions(offset, range) : [];
+    const call = activation ? undefined : this.callAt(offset);
     const fact = this.expressionAt(offset);
     const scope = this.scopeAt(offset);
     const parameter = call?.signatures[0]?.parameters[call.parameterIndex];
     const expected = this.resolve(fact?.expected ?? parameter?.type ?? any);
     const token = this.tokenAt(offset);
-    const literalRange = token?.kind === 'string' || token?.kind === 'number' ? token : range;
+    const interpolated = token ? this.interpolationAt(token, offset) : undefined;
+    const literal = !interpolated && (token?.kind === 'string' || token?.kind === 'number');
+    const literalRange = literal ? token! : range;
     const canonicalChoices = (parameter?.completionChoices ?? []).flatMap((literal) =>
       this.literalCompletions({ name: 'Literal', literal }, literalRange),
     );
@@ -293,7 +334,7 @@ class Document implements ScriptDocument {
       ...this.literalCompletions(expected, literalRange),
       ...canonicalChoices,
     ]);
-    if (token?.kind === 'string' || token?.kind === 'number') return choices;
+    if (literal) return choices;
     const fields = this.recordCompletions(offset, range);
     if (fields) return fields;
 
@@ -340,7 +381,7 @@ class Document implements ScriptDocument {
     }
     const visibleFunctions = this.functions.filter((item) => scope?.bindings.has(item.name));
     result.push(...this.callableCompletions(visibleFunctions, 'function', range));
-    const words = this.keywordsAt(offset, scope, !!call);
+    const words = activation ? [] : this.keywordsAt(offset, scope, !!call || !!interpolated);
     // @import is an expression; offer it only where an ordinary value can start.
     if (words.includes('not'))
       result.push({
@@ -357,7 +398,7 @@ class Document implements ScriptDocument {
       expected.name === 'Schema' ||
       expected.fields ||
       (expected.name === 'Optional' && expected.args?.[0]?.fields) ||
-      !call
+      (!call && !interpolated && !activation)
     )
       result.push(...this.typeCompletions(range, true));
     for (const word of words)
@@ -376,9 +417,18 @@ class Document implements ScriptDocument {
 
   hoverAt(position: number): ScriptHover | undefined {
     const offset = this.offset(position);
-    if (this.inComment(offset)) return;
-    const token = this.tokenAt(offset);
-    if (!token || token.kind === 'eof' || token.kind === 'semi') return;
+    if (this.inComment(offset, true)) return;
+    const word = underPointer(this.contextual, offset);
+    if (word) return { range: { from: word.from, to: word.to }, contents: [word.documentation] };
+    const lexical = underPointer(
+      this.parsed.tokens.filter((item) => item.kind !== 'eof' && item.kind !== 'semi'),
+      offset,
+    );
+    if (!lexical) return;
+    const embedded = this.interpolationAt(lexical, offset);
+    // Inside an interpolation the pointer token comes from its own accepted token stream.
+    if (embedded && (embedded.interpolation.recovered || !embedded.pointer)) return;
+    const token = embedded?.pointer ?? lexical;
     const range = { from: token.from, to: token.to };
     const imported = this.importHover(token);
     if (imported) return imported;
@@ -416,13 +466,11 @@ class Document implements ScriptDocument {
       if (value)
         return {
           range: attribute.nameRange,
-          contents: [
-            code(
-              `${attribute.kind === 'prop' ? '' : `${attribute.kind}:`}${attribute.name}: ${typeText(value)}`,
-            ),
-          ],
+          contents: this.attributeContents(fact.node.tag, definition!, attribute.kind, attribute.name, value),
         };
     }
+    // Punctuation is never labelled as the adjacent symbol.
+    if (token.kind === 'symbol') return;
     const declaration = this.facts.declarations.find(
       (entry) =>
         (entry.range.path ?? this.sources?.entry ?? 'main.ana') === (this.sources?.entry ?? 'main.ana') &&
@@ -448,13 +496,15 @@ class Document implements ScriptDocument {
     const call = this.expressions.find(
       (fact) => fact.node.kind === 'call' && this.callNameToken(fact.node)?.from === token.from,
     );
+    const named = this.namedArgumentHover(token);
+    if (named) return named;
     if (call?.node.kind === 'call') {
       const symbol = this.callSymbol(call.node);
       if (symbol) return { range, contents: this.symbolContents(token.text, symbol) };
       if (call.signatures?.length)
         return {
           range,
-          contents: call.signatures.flatMap((signature) => [
+          contents: this.publicSignatures(call.node, call.signatures).flatMap((signature) => [
             code(signatureLabel(signature)),
             signature.description,
           ]),
@@ -476,15 +526,25 @@ class Document implements ScriptDocument {
             signature.description,
           ]),
         };
-      return { range, contents: [code(`${token.text}: ${typeText(member.type)}`)] };
+      const property = memberFields(receiver)[token.text];
+      // A property that is also a zero-argument method shares that operation's summary.
+      const summary = methods.find((entry) => !entry.parameters.length)?.description;
+      const owner = property
+        ? [summary ?? '', `Property of \`${typeText(this.resolve(receiver))}\`.`].filter(Boolean)
+        : [];
+      return { range, contents: [code(`${token.text}: ${typeText(member.type)}`), ...owner] };
     }
-    const fact = this.expressionAt(offset);
+    const fact = this.expressionAt(token.from);
     if (fact?.node.kind === 'variable') {
       const symbol = this.symbolOf(fact.node);
       if (symbol && (!isSourceModuleSymbol(symbol) || symbol.declaration || symbol.namespace))
         return { range, contents: this.symbolContents(token.text, symbol) };
       return { range, contents: [code(`${token.text}: ${typeText(fact.type)}`)] };
     }
+    if (token.kind === 'string' && this.parsed.typeRanges.some((item) => contains(item, token.from)))
+      return { range, contents: [code(token.text), 'Literal type.'] };
+    if (token.kind === 'string' && fact?.node.kind === 'literal')
+      return { range, contents: [code(`${token.text}: ${typeText(fact.type)}`)] };
     const value = this.facts.types.get(token.text);
     if (value)
       return { range, contents: [code(this.describeType(token.text, this.resolve(value)))] };
@@ -498,21 +558,9 @@ class Document implements ScriptDocument {
 
   signatureHelpAt(position: number): ScriptSignatureHelp | undefined {
     const call = this.callAt(this.offset(position));
-    if (!call?.signatures.length) return;
-    const activeSignature = Math.max(
-      0,
-      call.signatures.findIndex((signature) => {
-        const args = call.node.args.slice(Number(!!call.node.method));
-        let positional = 0;
-        return args.every((argument) => {
-          const parameter = argument.name
-            ? signature.parameters.find((item) => item.name === argument.name)
-            : signature.parameters[positional++];
-          const actual = this.facts.expressions.get(argument.value)?.type;
-          return !parameter || !actual || this.matches(actual, parameter.type);
-        });
-      }),
-    );
+    if (!call?.signatures.length)
+      return this.contextualSignatureAt(this.offset(position)) ?? this.activationSignatureAt(this.offset(position));
+    const activeSignature = this.activeSignature(call.signatures, call.node);
     const active = call.signatures[activeSignature]!;
     let activeParameter = call.parameterIndex;
     if (call.argument?.name)
@@ -535,6 +583,360 @@ class Document implements ScriptDocument {
     };
   }
 
+  /**
+   * Inferred call signatures, with the raw public contract restored when inference only
+   * canonicalized names (DocumentRef → Document). Real specializations such as map's List<Number> stay.
+   */
+  private publicSignatures(node: Extract<Expression, { kind: 'call' }>, signatures: CallableSignature[]) {
+    const receiver = node.method && node.args[0] ? this.facts.expressions.get(node.args[0].value)?.type : undefined;
+    const raw = receiver ? methodSignatures(receiver).filter((entry) => entry.name === node.name) : [];
+    return signatures.map(
+      (signature) =>
+        raw.find(
+          (entry) =>
+            entry.parameters.length === signature.parameters.length &&
+            typeText(entry.output) === typeText(signature.output) &&
+            entry.parameters.every((item, index) => typeText(item.type) === typeText(signature.parameters[index]!.type)),
+        ) ?? signature,
+    );
+  }
+  /** The first overload whose parameters accept the supplied argument types. */
+  private activeSignature(signatures: CallableSignature[], node: Extract<Expression, { kind: 'call' }>) {
+    const args = node.args.slice(Number(!!node.method));
+    return Math.max(
+      0,
+      signatures.findIndex((signature) => {
+        let positional = 0;
+        return args.every((argument) => {
+          const parameter = argument.name
+            ? signature.parameters.find((item) => item.name === argument.name)
+            : signature.parameters[positional++];
+          const actual = this.facts.expressions.get(argument.value)?.type;
+          return !parameter || !actual || this.matches(actual, parameter.type);
+        });
+      }),
+    );
+  }
+  /** Innermost interpolation that contains the range; accepted ones only when requested. */
+  private interpolationOf(range: SourceRange, acceptedOnly = false) {
+    return this.parsed.interpolations
+      .filter((item) => (!acceptedOnly || !item.recovered) && item.from <= range.from && range.to <= item.to)
+      .sort((a, b) => width(a) - width(b))[0];
+  }
+  /** The token stream that owns a node: its innermost accepted interpolation, else the file. */
+  private tokensOf(range: SourceRange): readonly ScriptToken[] {
+    return this.interpolationOf(range, true)?.tokens ?? this.parsed.tokens;
+  }
+  /**
+   * The embedded expression under the pointer inside an interpolated string token. Recovered
+   * interpolations stay literal text: they supply a completion word but no semantic fact.
+   */
+  private interpolationAt(token: ScriptToken, offset: number) {
+    if (token.kind !== 'string') return;
+    const interpolation = this.interpolationOf({ from: offset, to: offset });
+    // An unterminated string or brace may end its interpolation at the token's (EOF) end.
+    if (!interpolation || interpolation.from <= token.from || interpolation.to > token.to) return;
+    const fact = interpolation.recovered
+      ? undefined
+      : this.expressions
+          .filter(
+            ({ node }) =>
+              node.kind !== 'literal' && contains(interpolation, node.from) && contains(interpolation, node.to) && contains(node, offset),
+          )
+          .sort((a, b) => width(a.node) - width(b.node))[0];
+    const ident = interpolation.tokens.find((item) => item.kind === 'ident' && contains(item, offset));
+    const pointer = underPointer(interpolation.tokens, offset);
+    return { interpolation, fact, token: ident, pointer };
+  }
+  private namedArgumentHover(token: ScriptToken): ScriptHover | undefined {
+    const option = this.declarationsOf('automation')
+      .flatMap((automation) => automation.activation ?? [])
+      .find((argument) => argument.name === token.text && argument.from === token.from);
+    if (option)
+      return {
+        range: { from: token.from, to: token.to },
+        contents: [
+          code(`${option.name}: ${typeText(this.facts.expressions.get(option.value)?.type ?? any)}`),
+          'Activation option passed to the host as static metadata. The host defines accepted option names.',
+        ],
+      };
+    for (const fact of this.expressions) {
+      if (fact.node.kind !== 'call') continue;
+      const argument = fact.node.args.find(
+        (item) => item.name === token.text && item.from === token.from,
+      );
+      if (!argument) continue;
+      const signatures = this.callSignatures(fact, fact.node);
+      const parameter = signatures[this.activeSignature(signatures, fact.node)]?.parameters.find(
+        (item) => item.name === argument.name,
+      );
+      if (!parameter) return;
+      return {
+        range: { from: token.from, to: token.to },
+        contents: [
+          code(parameterLabel(parameter)),
+          parameter.description ?? '',
+          `Input of \`${fact.node.name}\`.`,
+        ].filter(Boolean),
+      };
+    }
+  }
+  private attributeContents(
+    tag: string,
+    definition: SceneComponentDefinition,
+    kind: 'prop' | 'bind' | 'on',
+    name: string,
+    value: ScriptType,
+  ): string[] {
+    const label = `${kind === 'prop' ? '' : `${kind}:`}${name}: ${typeText(value)}`;
+    if (kind === 'bind')
+      return [code(label), `Binding of \`<${tag}>\`. Pass a writable state place; edits write back to it.`];
+    if (kind === 'on') return [code(label), `Event of \`<${tag}>\`. Pass a handler action.`];
+    const prop = definition.props[name]!;
+    const schema = prop.schema as {
+      minLength?: number | null;
+      maxLength?: number | null;
+      minValue?: number | null;
+      maxValue?: number | null;
+    };
+    const finite = (item: number | null | undefined): item is number =>
+      typeof item === 'number' && Number.isFinite(item);
+    const limits = [
+      finite(schema.minLength) ? `at least ${schema.minLength} characters` : '',
+      finite(schema.maxLength) ? `at most ${schema.maxLength} characters` : '',
+      finite(schema.minValue) ? `minimum ${schema.minValue}` : '',
+      finite(schema.maxValue) ? `maximum ${schema.maxValue}` : '',
+    ].filter(Boolean);
+    const status = `${prop.required ? 'Required' : 'Optional'} property of \`<${tag}>\`.`;
+    return [
+      code(label),
+      prop.description ?? '',
+      limits.length ? `${status} Limits: ${limits.join(', ')}.` : status,
+    ].filter(Boolean);
+  }
+  /** Declarations in the entry, including those nested in module blocks. */
+  private declarationsOf<K extends Declaration['kind']>(kind: K): Extract<Declaration, { kind: K }>[] {
+    const result: Extract<Declaration, { kind: K }>[] = [];
+    const visit = (owner: { declarations: Declaration[]; modules?: ModuleDeclaration[] }) => {
+      for (const declaration of owner.declarations)
+        if (declaration.kind === kind) result.push(declaration as Extract<Declaration, { kind: K }>);
+      owner.modules?.forEach(visit);
+    };
+    visit(this.parsed.program);
+    return result;
+  }
+  private tokenBefore(token: ScriptToken | undefined) {
+    if (!token) return;
+    const index = this.parsed.tokens.indexOf(token);
+    for (let at = index - 1; at >= 0; at--)
+      if (this.parsed.tokens[at]!.kind !== 'semi') return this.parsed.tokens[at];
+  }
+  /** Accepted metadata, plus a recovered interpolation's own metadata for completion only. */
+  private completionMetadata<K extends 'typeRanges' | 'keywordContexts'>(offset: number, key: K) {
+    const recovered = this.parsed.interpolations.filter((item) => item.recovered && contains(item, offset));
+    return [...this.parsed[key], ...recovered.flatMap((item) => item[key])] as (typeof this.parsed)[K];
+  }
+  private inTypePosition(offset: number) {
+    return this.completionMetadata(offset, 'typeRanges').some((item) => {
+      if (contains(item, offset)) return true;
+      if (item.from !== item.to) return false;
+      const gap = item.from >= offset ? this.source.slice(offset, item.from) : this.source.slice(item.to, offset);
+      return /^\s*$/.test(gap);
+    });
+  }
+  private keyword(label: string, range: SourceRange, documentation?: string, insertText = label): ScriptCompletion {
+    return {
+      label,
+      kind: 'keyword',
+      detail: 'keyword',
+      documentation,
+      insertText,
+      insertTextFormat: insertText === label ? 'plain' : 'snippet',
+      range,
+      sortText: `0:${label}`,
+    };
+  }
+  /** Positions where only contextual words or descriptors are legal; values would be wrong. */
+  private contextualCompletions(offset: number, range: SourceRange): ScriptCompletion[] | undefined {
+    const before = this.parsed.tokens
+      .filter((token) => token.to <= range.from && token.kind !== 'eof' && token.kind !== 'semi')
+      .at(-1);
+    if (!before) return;
+    const modifiers = this.modifierCompletions(offset, range, before);
+    if (modifiers) return modifiers;
+    const automation = this.declarationsOf('automation').find((item) => contains(item, offset));
+    if (before.text === 'with' && automation && offset <= automation.trigger.from)
+      return [this.keyword('activation', range, keywordDocumentation.activation, 'activation(${1})')];
+    if (before.text === 'on' && this.parsed.triggerRanges.some((item) => contains(item, offset)))
+      return this.triggerCompletions(offset, range);
+    const scene = this.declarationsOf('scene').find((item) => contains(item, offset));
+    if (scene && before.text === 'on' && this.isSceneItemStart(scene, this.tokenBefore(before), before.from))
+      return hookPhases.map((phase) =>
+        this.keyword(phase, range, contextualDocumentation[phase], phase === 'every' ? 'every(${1:1.minutes})' : phase),
+      );
+    if (scene && before.text === 'wait' && this.scopeAt(offset)?.scene)
+      return [this.keyword('for', range, contextualDocumentation.for)];
+    if (scene && this.isSceneItemStart(scene, before, offset))
+      return ['state', 'load', 'action', 'on', 'view', 'type'].map((word) =>
+        this.keyword(word, range, keywordDocumentation[word]),
+      );
+    const header = this.completionMetadata(offset, 'keywordContexts').filter(
+      (context) => ['on', 'with', 'where', 'in'].includes(context.word) && offset > context.from && offset <= context.to,
+    );
+    if (header.length)
+      return [...new Set(header.map((context) => context.word))].map((word) =>
+        this.keyword(word, range, keywordDocumentation[word]),
+      );
+    return this.componentParameterCompletions(offset, range, before);
+  }
+  /** Between scene items: owned by no item (body, initializer or value), after the body brace. */
+  private isSceneItemStart(scene: SceneDeclaration, previous: ScriptToken | undefined, at: number) {
+    if (!previous || previous.from < scene.from) return false;
+    if (scene.items.some((item) => item.from < at && at < item.to)) return false;
+    if (['{', '}', ';'].includes(previous.text) && previous.from > (scene.trigger?.to ?? scene.from)) return true;
+    return scene.items.some((item) => item.to === previous.to);
+  }
+  private modifierCompletions(offset: number, range: SourceRange, before: ScriptToken) {
+    let token: ScriptToken | undefined = before;
+    // Bounded backward scan over `with a(...), b` to its `with`.
+    for (let depth = 0, steps = 0; token && steps < 64; steps++, token = this.tokenBefore(token)) {
+      if (token.text === ')') depth++;
+      else if (token.text === '(') depth--;
+      else if (depth === 0 && token.text === 'with') break;
+      else if (depth === 0 && token.text !== ',' && token.kind !== 'ident') return;
+      if (depth < 0) return;
+    }
+    if (token?.text !== 'with' || (before !== token && before.text !== ',')) return;
+    const withToken = token;
+    const item = this.declarationsOf('scene')
+      .flatMap((scene) => scene.items)
+      .find(
+        (entry): entry is StateDeclaration | LoadDeclaration =>
+          (entry.kind === 'state' || entry.kind === 'load') && entry.from < withToken.from && withToken.from <= entry.to,
+      );
+    if (!item) return;
+    const used = new Set(item.modifiers.filter((entry) => !contains(entry, offset)).map((entry) => entry.name));
+    return sceneModifiers[item.kind]
+      .filter((name) => !used.has(name))
+      .map((name) =>
+        this.keyword(name, range, contextualDocumentation[name], name === 'persist' ? name : `${name}(\${1:1.seconds})`),
+      );
+  }
+  /** Trigger descriptors in scope: callables marked as triggers, or namespaces containing them. */
+  private triggerCompletions(offset: number, range: SourceRange): ScriptCompletion[] {
+    // Cycle protection is per root alias, so aliases of one namespace are all offered.
+    let visited = new Set<ModuleSymbol>();
+    const isTrigger = (symbol: ModuleSymbol): boolean => {
+      const resolved = this.graph?.resolve(symbol) ?? symbol;
+      if (visited.has(resolved)) return false;
+      visited.add(resolved);
+      if (resolved.signatures?.some((item) => item.trigger || item.output.name === 'EventSource')) return true;
+      return this.exportsOfSymbol(resolved).some(([, item]) => isTrigger(item));
+    };
+    const result: ScriptCompletion[] = [];
+    for (const [name, binding] of this.scopeAt(offset)?.bindings ?? []) {
+      const symbol = binding.type.moduleExport ? this.graph?.symbol(binding.type.moduleExport) : undefined;
+      visited = new Set();
+      if (symbol && isTrigger(symbol)) result.push(this.exportCompletion(name, symbol, range));
+      else if (binding.type.name === 'EventSource') result.push(this.valueCompletion(name, 'variable', binding.type, range));
+    }
+    return this.unique(result);
+  }
+  /** The `)` matching an opening parenthesis within one token stream. */
+  private matchingClose(tokens: readonly ScriptToken[], open: ScriptToken) {
+    let depth = 0;
+    return tokens.find((token) => {
+      if (token.from < open.from) return false;
+      if (token.text === '(') depth++;
+      if (token.text === ')') depth--;
+      return depth === 0;
+    });
+  }
+  private componentParameterCompletions(offset: number, range: SourceRange, before: ScriptToken) {
+    const component = this.declarationsOf('component').find((item) => contains(item, offset));
+    if (!component) return;
+    const open = this.parsed.tokens.find((token) => token.from > component.from && token.text === '(');
+    if (!open || offset < open.to) return;
+    const close = this.matchingClose(this.parsed.tokens, open);
+    if (close && offset > close.from) return;
+    if (before.text === 'bind' || before.text === 'on') return [];
+    if (before !== open && before.text !== ',') return;
+    return (['bind', 'on'] as const).map((word) => this.keyword(word, range, contextualDocumentation[word]));
+  }
+  /** The `activation(…)` argument list under the cursor, and whether it is at a value position. */
+  private activationAt(offset: number) {
+    for (const automation of this.declarationsOf('automation')) {
+      const range = automation.activationRange;
+      if (!range || !contains(range, offset)) continue;
+      const open = this.parsed.tokens.find((token) => token.from >= range.from && token.text === '(');
+      const close = this.parsed.tokens.find((token) => token.to === range.to && token.text === ')');
+      if (!open || offset < open.to || (close && offset > close.from)) return;
+      const argument = automation.activation?.find((item) => item.name && contains(item, offset));
+      const value = !!argument && offset > argument.from + argument.name!.length;
+      return { open, close, value };
+    }
+  }
+  /** Values `staticArguments` accepts: literals, pure or trigger constructors, types and declarations. */
+  private activationValueCompletions(offset: number, range: SourceRange): ScriptCompletion[] {
+    const result = Object.entries(constants).map(([name, value]) => this.valueCompletion(name, 'constant', value, range));
+    for (const [name] of this.scopeAt(offset)?.bindings ?? []) {
+      const symbol = this.symbolOf({ kind: 'variable', name, from: offset, to: offset });
+      const resolved = symbol && (this.graph?.resolve(symbol) ?? symbol);
+      if (resolved && this.isStaticSymbol(resolved)) result.push(this.exportCompletion(name, resolved, range));
+    }
+    return this.unique(result);
+  }
+  private isStaticSymbol(symbol: ModuleSymbol): boolean {
+    if (isSourceModuleSymbol(symbol)) return !!symbol.declaration || !!symbol.namespace;
+    if (symbol.kind === 'callable') return !!symbol.contract?.effects.every((effect) => effect === 'pure');
+    if (symbol.kind === 'value') return symbol.value !== undefined || symbol.context === 'caller';
+    return symbol.kind === 'type' || symbol.kind === 'namespace';
+  }
+  private activationSignatureAt(offset: number): ScriptSignatureHelp | undefined {
+    const activation = this.activationAt(offset);
+    if (!activation) return;
+    return {
+      range: { from: activation.open.from, to: activation.close?.to ?? activation.open.to },
+      signatures: [
+        {
+          label: 'activation(name: value, ...)',
+          documentation: activationDocumentation,
+          parameters: [{ label: 'name: value', documentation: 'A host-defined option name with a static value.' }],
+        },
+      ],
+      activeSignature: 0,
+      activeParameter: 0,
+    };
+  }
+  /** Signature help for `debounce(…)`, `cache(…)` and `on every(…)`, which are not call expressions. */
+  private contextualSignatureAt(offset: number): ScriptSignatureHelp | undefined {
+    const calls: { name: string; from: number; to: number }[] = [];
+    for (const scene of this.declarationsOf('scene'))
+      for (const item of scene.items) {
+        if (item.kind === 'load')
+          for (const modifier of item.modifiers) calls.push({ name: modifier.name, from: modifier.from, to: modifier.to });
+        if (item.kind === 'hook' && item.phase === 'every') calls.push({ name: 'every', from: item.from, to: item.body.from });
+      }
+    for (const call of calls) {
+      const signature = contextualSignatures[call.name];
+      const open = this.parsed.tokens.find((token) => token.from >= call.from && token.to <= call.to && token.text === '(');
+      if (!signature || !open || offset < open.to || offset > call.to) continue;
+      const close = this.matchingClose(this.parsed.tokens, open);
+      if (close && offset > close.from) continue;
+      return {
+        range: { from: open.from, to: close?.to ?? call.to },
+        signatures: [
+          {
+            label: signatureLabel(signature),
+            documentation: signature.description,
+            parameters: signature.parameters.map((parameter) => ({ label: parameterLabel(parameter) })),
+          },
+        ],
+        activeSignature: 0,
+        activeParameter: 0,
+      };
+    }
+  }
   private offset(value: number) {
     return Math.max(0, Math.min(this.source.length, Math.trunc(value)));
   }
@@ -556,9 +958,14 @@ class Document implements ScriptDocument {
     const tagName = node.tag;
     if (!tagName) return;
     const between = this.source.slice(node.tagRange.to, offset);
-    const attribute = node.attributes.find((attribute) => contains(attribute.value, offset));
+    // A bare or partial name parses as a shorthand attribute whose value is its own name.
+    const attribute = node.attributes.find(
+      (attribute) => contains(attribute.value, offset) && attribute.value.from > attribute.nameRange.from,
+    );
     if (attribute && offset > attribute.value.from) return;
-    if (!/\s(?:[A-Za-z_][\w:]*)?$/.test(between) || between.includes('>')) return;
+    // The typed name prefix, including a directive and any space after its colon (`bind: `).
+    const typed = /\s((?:(?:bind|on):\s*)?(?:[A-Za-z_][\w:]*)?)$/.exec(between);
+    if (!typed || this.pastTagHeader(node, offset)) return;
     const definition = sceneCatalogue[this.tagTarget(node) ?? ''];
     const tagSymbol = node.resolvedTag ? this.graph?.symbol(node.resolvedTag) : undefined;
     const composite = tagSymbol && isSourceModuleSymbol(tagSymbol) ? tagSymbol.declaration : this.parsed.program.declarations.find(
@@ -592,28 +999,55 @@ class Document implements ScriptDocument {
           parameter.type,
         ]),
       );
-    const partial = /[A-Za-z_][\w:]*$/.exec(between)?.[0] ?? '';
-    const replacement = { from: offset - partial.length, to: range.to };
+    const partial = typed[1]!;
+    // Renaming an attribute that already has a value replaces only its name and keeps `=value`.
+    const keyOf = (item: { kind: string; name: string }) =>
+      item.kind === 'prop' ? item.name : `${item.kind}:${item.name}`;
+    // Rename an attribute that has a value when the caret is in its name word, or in its directive
+    // prefix and the parsed role/name is real metadata (`b|ind: value`, `bind: |value`). An invalid
+    // parse there (`bind: |commit`) is recovery reading the next attribute: insert instead.
+    const existing = node.attributes.find((item) => {
+      if (item.value.from <= item.nameRange.from) return false;
+      const word = item.nameRange.to - item.name.length;
+      if (word < offset && offset <= item.nameRange.to) return true;
+      return item.nameRange.from < offset && offset <= word && fields.some(([name]) => name === keyOf(item));
+    });
+    const replacement = existing
+      ? { from: existing.nameRange.from, to: existing.nameRange.to }
+      : { from: offset - partial.length, to: /\w$/.test(partial) ? Math.max(offset, range.to) : offset };
+    const directive = /^(bind|on):/.exec(partial)?.[0];
+    // A new attribute inserted against the next one keeps a space between them.
+    const separator = !existing && /[^\s/>]/.test(this.source[replacement.to] ?? '') ? ' ' : '';
     return fields
+      .filter(([name]) => !directive || name.startsWith(directive))
+      // Attributes outside the edited span, before or after the caret, are already supplied.
       .filter(
         ([name]) =>
           !node.attributes.some(
             (attribute) =>
-              attribute.to < replacement.from &&
-              (attribute.kind === 'prop'
-                ? attribute.name
-                : `${attribute.kind}:${attribute.name}`) === name,
+              (attribute.to <= replacement.from || attribute.from >= replacement.to) &&
+              keyOf(attribute) === name,
           ),
       )
       .map(([label, value]) => ({
         label,
         kind: 'field',
         detail: `${label}: ${typeText(value)}`,
-        insertText: `${label}={\${1}}`,
-        insertTextFormat: 'snippet',
+        insertText: existing ? label : `${label}={\${1}}${separator}`,
+        insertTextFormat: existing ? 'plain' : 'snippet',
         range: replacement,
         sortText: `0:${label}`,
       }));
+  }
+  /** The header ends at the first `>` or `/>` token outside every attribute value span. */
+  private pastTagHeader(node: Extract<Expression, { kind: 'element' }>, offset: number) {
+    const end = this.tokensOf(node.tagRange).find(
+      (token) =>
+        token.from >= node.tagRange.to &&
+        (token.text === '>' || token.text === '/>') &&
+        !node.attributes.some((item) => item.value.from <= token.from && token.from < item.value.to),
+    );
+    return !!end && offset > end.from;
   }
   /** `<` opens markup only where an operand is expected, mirroring the engine lexer. */
   private tagPosition(at: number) {
@@ -681,8 +1115,11 @@ class Document implements ScriptDocument {
       return any;
     }
   }
-  private inComment(offset: number) {
-    return this.parsed.comments.some((range) => range.from < offset && offset <= range.to);
+  /** Hover reads the character under the pointer; completion may sit at a comment's start. */
+  private inComment(offset: number, pointer = false) {
+    return [...this.parsed.comments, ...this.parsed.embeddedComments].some((range) =>
+      pointer ? range.from <= offset && offset < range.to : range.from < offset && offset <= range.to,
+    );
   }
   private tokenAt(offset: number) {
     return (
@@ -693,6 +1130,8 @@ class Document implements ScriptDocument {
   private wordRange(offset: number): SourceRange {
     const token = this.tokenAt(offset);
     if (token?.kind === 'ident') return { from: token.from, to: token.to };
+    const embedded = token ? this.interpolationAt(token, offset)?.token : undefined;
+    if (embedded) return { from: embedded.from, to: embedded.to };
     return { from: offset, to: offset };
   }
   private expressionAt(offset: number) {
@@ -713,7 +1152,7 @@ class Document implements ScriptDocument {
   }
 
   private memberAt(offset: number): { type: ScriptType; object?: Expression } | undefined {
-    const candidates = this.expressions
+    const candidates = this.queryExpressions
       .filter((fact) => {
         if (fact.node.kind === 'variable')
           return fact.node.name === '.' && contains(fact.node, offset);
@@ -740,17 +1179,25 @@ class Document implements ScriptDocument {
       receiver = bound;
     return { type: this.resolve(receiver), object };
   }
-  private memberCompletions(member: { type: ScriptType; object?: Expression }, range: SourceRange) {
+  /** Static positions (activation values) keep only members `staticArguments` accepts. */
+  private memberCompletions(
+    member: { type: ScriptType; object?: Expression },
+    range: SourceRange,
+    staticOnly = false,
+  ) {
     const exports = this.exportsOf(member.type, member.object);
     if (exports)
       return this.unique(
-        exports.map(([name, symbol]) => this.exportCompletion(name, symbol, range)),
+        exports
+          .filter(([, symbol]) => !staticOnly || this.isStaticSymbol(this.graph?.resolve(symbol) ?? symbol))
+          .map(([name, symbol]) => this.exportCompletion(name, symbol, range)),
       );
     const receiver = member.type;
     const fields = memberFields(receiver);
     const result = Object.entries(fields).map(([name, value]) =>
       this.valueCompletion(name, 'field', this.resolve(value), range),
     );
+    if (staticOnly) return this.unique(result);
     result.push(
       ...this.callableCompletions(
         methodSignatures(receiver).filter((entry) => !fields[entry.name]),
@@ -840,6 +1287,8 @@ class Document implements ScriptDocument {
         identity,
       ];
     }
+    if (resolved.kind === 'type' && !isSourceModuleSymbol(resolved) && resolved.type?.fields)
+      return [code(this.describeType(name, resolved.type, typeSource)), identity];
     return [code(`${name}: ${typeText(this.symbolType(resolved))}`), identity];
   }
   private exportsOfSymbol(symbol: ModuleSymbol): [string, ModuleSymbol][] {
@@ -1033,12 +1482,12 @@ class Document implements ScriptDocument {
       sortText: `3:${name}`,
     }));
   }
-  private describeType(name: string, value: ScriptType) {
+  private describeType(name: string, value: ScriptType, render = typeText) {
     if (value.fields)
       return `type ${name} { ${Object.entries(value.fields)
-        .map(([key, field]) => `${key}: ${typeText(field)}`)
+        .map(([key, field]) => `${key}: ${render(field)}`)
         .join(', ')} }`;
-    if (value.name !== name) return `type ${name} = ${typeText(value)}`;
+    if (value.name !== name) return `type ${name} = ${render(value)}`;
     return name;
   }
   private literalCompletions(value: ScriptType, range: SourceRange): ScriptCompletion[] {
@@ -1079,11 +1528,12 @@ class Document implements ScriptDocument {
 
   private callNameToken(node: Extract<Expression, { kind: 'call' }>) {
     const key = node.callee?.kind === 'member' ? node.callee.key : node.callee;
+    const tokens = this.tokensOf(node);
     if (key?.kind === 'variable' || key?.kind === 'literal')
-      return this.parsed.tokens.find((token) => token.kind === 'ident' && token.from === key.from);
+      return tokens.find((token) => token.kind === 'ident' && token.from === key.from);
     const from = node.method ? (node.args[0]?.to ?? node.from) : node.from;
     const name = node.name.split('.').at(-1);
-    return this.parsed.tokens.find(
+    return tokens.find(
       (token) => token.from >= from && token.to <= node.to && token.text === name,
     );
   }
@@ -1096,17 +1546,18 @@ class Document implements ScriptDocument {
       const node = fact.node;
       const name = this.callNameToken(node);
       if (!name) continue;
-      const open = this.parsed.tokens.find(
+      const tokens = this.tokensOf(node);
+      const open = tokens.find(
         (token) => token.from >= name.to && token.to <= node.to && token.text === '(',
       );
       if (!open || offset < open.to) continue;
-      const last = this.parsed.tokens.find((token) => token.to === node.to && token.text === ')');
+      const last = tokens.find((token) => token.to === node.to && token.text === ')');
       if (last && offset > last.from) continue;
       const signatures = this.callSignatures(fact, node);
       const args = node.args.slice(Number(!!node.method));
       let argumentIndex = 0;
       let depth = 0;
-      for (const token of this.parsed.tokens) {
+      for (const token of tokens) {
         if (token.from < open.to || token.from >= offset) continue;
         if (['(', '[', '{'].includes(token.text)) depth++;
         else if ([')', ']', '}'].includes(token.text)) depth--;
@@ -1127,7 +1578,7 @@ class Document implements ScriptDocument {
     const symbol = this.callSymbol(node);
     const resolved = symbol && this.graph ? this.graph.resolve(symbol) : symbol;
     if (resolved?.signatures?.length) return this.signaturesOf(node.name, resolved);
-    return fact.signatures ?? this.functions.filter((entry) => entry.name === node.name);
+    return this.publicSignatures(node, fact.signatures ?? this.functions.filter((entry) => entry.name === node.name));
   }
   private canNameArgument(call: CallContext, offset: number) {
     const argument = call.argument;
@@ -1162,9 +1613,11 @@ class Document implements ScriptDocument {
     const before = this.parsed.tokens
       .filter((token) => token.to <= word.from && token.kind !== 'eof')
       .at(-1);
-    const contextual = this.parsed.keywordContexts.filter(
+    const contextual = this.completionMetadata(offset, 'keywordContexts').filter(
       (context) => offset > context.from && offset <= context.to,
     );
+    if (before?.text === 'for' && this.tokenBefore(before)?.text === 'wait') return ['all', 'any'];
+    if (before?.text === 'wait' && !scope?.scene) return ['until'];
     if (contextual.length) return [...new Set(contextual.map((context) => context.word))];
     const childWait = this.expressions.some(
       ({ node }) =>
@@ -1214,10 +1667,7 @@ class Document implements ScriptDocument {
     const nested = this.parsed.program.declarations.some(
       (declaration) => 'body' in declaration && contains(declaration.body, offset),
     );
-    if (
-      scene?.kind === 'scene' &&
-      !scene.items.some((item) => 'body' in item && contains(item.body, offset))
-    )
+    if (scene?.kind === 'scene' && !scene.items.some((item) => item.from < offset && offset < item.to))
       return ['state', 'load', 'action', 'on', 'view', 'type'];
     if (!nested && !scene)
       result.push('type', 'action', 'automation', 'scene', 'component', 'module', 'export');

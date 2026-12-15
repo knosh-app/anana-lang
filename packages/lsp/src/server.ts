@@ -6,7 +6,7 @@ import {
   type InitializeResult, type Range, type Location, type DocumentSymbol, type CompletionItem,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { formatDocument, scriptKeywords, type NamedSymbol, type ParsedFile, type SourceRange } from '@anana/language';
+import { contextualWords, formatDocument, scriptKeywords, type NamedSymbol, type ParsedFile, type SourceRange } from '@anana/language';
 import { Workspace, type ProjectState } from './workspace';
 import { version } from '../package.json';
 
@@ -16,6 +16,7 @@ const tokenTypes = ['namespace', 'type', 'class', 'parameter', 'variable', 'prop
 const tokenModifiers = ['declaration', 'modification'];
 let diagnosticTimer: ReturnType<typeof setTimeout> | undefined;
 let published = new Set<string>();
+let supportsWorkspaceFolders = false;
 const workspace = new Workspace(scheduleDiagnostics, (message) => connection.console.error(message));
 const symbolKinds: Record<NamedSymbol['kind'], SymbolKind> = { namespace: SymbolKind.Namespace, type: SymbolKind.Struct, class: SymbolKind.Class, parameter: SymbolKind.Variable, variable: SymbolKind.Variable, property: SymbolKind.Property, function: SymbolKind.Function };
 const completionKinds: Record<string, CompletionItemKind> = { variable: CompletionItemKind.Variable, parameter: CompletionItemKind.Variable, field: CompletionItemKind.Field, function: CompletionItemKind.Function, method: CompletionItemKind.Method, keyword: CompletionItemKind.Keyword, constant: CompletionItemKind.Constant, type: CompletionItemKind.Struct, module: CompletionItemKind.Module };
@@ -61,6 +62,7 @@ function publishDiagnostics() {
 }
 
 connection.onInitialize((params): InitializeResult => {
+  supportsWorkspaceFolders = params.capabilities.workspace?.workspaceFolders === true;
   const roots = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
   workspace.configure(roots);
   return {
@@ -78,11 +80,13 @@ connection.onInitialize((params): InitializeResult => {
   };
 });
 connection.onInitialized(() => {
-  connection.workspace.onDidChangeWorkspaceFolders((event) => {
-    const removed = new Set(event.removed.map((folder) => folder.uri));
-    workspace.configure([...workspace.folders().filter((uri) => !removed.has(uri)), ...event.added.map((folder) => folder.uri)]);
-    scheduleDiagnostics();
-  });
+  if (supportsWorkspaceFolders) {
+    connection.workspace.onDidChangeWorkspaceFolders((event) => {
+      const removed = new Set(event.removed.map((folder) => folder.uri));
+      workspace.configure([...workspace.folders().filter((uri) => !removed.has(uri)), ...event.added.map((folder) => folder.uri)]);
+      scheduleDiagnostics();
+    });
+  }
   scheduleDiagnostics();
 });
 documents.onDidOpen(({ document }) => { workspace.open(document.uri, document.getText()); scheduleDiagnostics(); });
@@ -105,7 +109,8 @@ connection.onCompletion((params): CompletionItem[] => {
 connection.onHover((params) => {
   const ctx = context(params.textDocument.uri);
   if (!ctx) return null;
-  const hover = ctx.project.document(ctx.path).hoverAt(ctx.document.offsetAt(params.position));
+  const offset = ctx.document.offsetAt(params.position);
+  const hover = ctx.project.document(ctx.path).hoverAt(offset);
   if (!hover) return null;
   return { range: range(ctx.document, hover.range), contents: { kind: MarkupKind.Markdown, value: hover.contents.join('\n\n') } };
 });
@@ -231,13 +236,15 @@ function markupTagNames(parsed: ParsedFile): SourceRange[] {
     Object.values(node).forEach(walk);
   };
   walk(parsed.program);
-  const { tokens } = parsed;
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i]!.kind !== 'markup_close') continue;
-    let end = i + 1;
-    while (tokens[end] && (tokens[end]!.kind === 'ident' || tokens[end]!.text === '.')) end++;
-    if (end > i + 1) ranges.push({ from: tokens[i + 1]!.from, to: tokens[end - 1]!.to });
-  }
+  // Closing tag names, in the file stream and in each accepted interpolation's own stream.
+  const streams = [parsed.tokens, ...parsed.interpolations.filter((item) => !item.recovered).map((item) => item.tokens)];
+  for (const tokens of streams)
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i]!.kind !== 'markup_close') continue;
+      let end = i + 1;
+      while (tokens[end] && (tokens[end]!.kind === 'ident' || tokens[end]!.text === '.')) end++;
+      if (end > i + 1) ranges.push({ from: tokens[i + 1]!.from, to: tokens[end - 1]!.to });
+    }
   return ranges;
 }
 connection.languages.semanticTokens.on((params) => {
@@ -252,6 +259,7 @@ connection.languages.semanticTokens.on((params) => {
     .map((fact) => fact.node)
     .filter((node) => node.path === ctx.path && node.kind === 'binary' && node.operator === '+');
   const tagNames = markupTagNames(parsed);
+  const contextual = contextualWords(parsed.program, parsed.tokens);
   for (const token of parsed.tokens) {
     if (token.kind === 'eof' || token.kind === 'semi' || token.to <= token.from) continue;
     // Tag names keep the grammar's entity.name.tag scope; symbol kinds would recolour them per segment.
@@ -259,6 +267,7 @@ connection.languages.semanticTokens.on((params) => {
     if (token.kind === 'string' && concatenations.some((node) => node.from === token.from && node.to <= token.to)) {
       for (const occurrence of ctx.project.occurrences) {
         if (occurrence.path !== ctx.path || occurrence.from <= token.from || occurrence.to > token.to) continue;
+        if (tagNames.some((range) => occurrence.from >= range.from && occurrence.to <= range.to)) continue;
         if (ctx.project.at(ctx.path, occurrence.from) !== occurrence) continue;
         const symbol = ctx.project.symbols.get(occurrence.symbol);
         if (!symbol) continue;
@@ -269,9 +278,10 @@ connection.languages.semanticTokens.on((params) => {
     }
     const occurrence = ctx.project.at(ctx.path, token.from);
     const symbol = occurrence ? ctx.project.symbols.get(occurrence.symbol) : undefined;
-    let type: string | undefined = symbol?.kind;
+    // Contextual words (hooks, modifiers, parameter modes, wait for) win over same-named bindings.
+    let type: string | undefined = contextual.some((range) => range.from === token.from) ? 'keyword' : symbol?.kind;
     if (!type && token.kind === 'ident' && parsed.typeRanges.some((range) => token.from >= range.from && token.to <= range.to)) type = 'type';
-    if (!type && scriptKeywords.includes(token.text)) type = 'keyword';
+    if (!type && (scriptKeywords.includes(token.text))) type = 'keyword';
     if (!type && ['string', 'time', 'markup_text'].includes(token.kind)) type = 'string';
     if (!type && token.kind === 'number') type = 'number';
     if (!type) continue;

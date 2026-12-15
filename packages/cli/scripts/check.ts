@@ -150,6 +150,39 @@ try {
     run('fmt', cwd, ['--check', 'imports.ana'], 0);
   });
 
+  check('default exclusions apply to explicit files, directories and globs before writing', () => {
+    const cwd = fixture('explicit-exclusions');
+    const source = 'let value=1';
+    for (const name of ['.git', 'node_modules', '.groundwork', 'dist', 'build', '.cache']) {
+      const file = join(cwd, name, 'main.ana');
+      write(file, source);
+      for (const target of [`${name}/main.ana`, name, `${name}/*.ana`]) {
+        const lint = JSON.parse(run('lint', cwd, ['--json', target], 2).stdout);
+        assert.match(lint.error, /No .ana files matched/);
+        assert.match(run('fmt', cwd, ['--write', target], 2).stderr, /No .ana files matched/);
+        assert.equal(readFileSync(file, 'utf8'), source);
+      }
+    }
+  });
+
+  check('comment closers and wide types format through stdin and check/write/check', () => {
+    const cwd = fixture('formatter-boundaries');
+    const source = 'let value=(1 // closing comment\n)\ntype Rows=List<{title:Text,description:Text,category:Text,status:Text,completed:Boolean,parent:Text?,children:List<Text>}>\nlet rows:Rows=[]';
+    const file = join(cwd, 'main.ana');
+    write(file, source);
+    run('fmt', cwd, ['--check', 'main.ana'], 1);
+    assert.equal(readFileSync(file, 'utf8'), source);
+    const output = run('fmt', cwd, ['--stdin', '--stdin-filepath', 'main.ana'], 1, source).stdout;
+    parseScript(output);
+    assert.match(output, /\/\/ closing comment\n/);
+    assert.match(output, /}>/);
+    assert.equal(readFileSync(file, 'utf8'), source);
+    run('fmt', cwd, ['--write', 'main.ana'], 0);
+    assert.equal(readFileSync(file, 'utf8'), output);
+    run('fmt', cwd, ['--check', 'main.ana'], 0);
+    assert.equal(JSON.parse(run('lint', cwd, ['--json', 'main.ana'], 0).stdout).summary.errors, 0);
+  });
+
   check('file indentation uses defaults, config, and explicit CLI overrides', () => {
     const cwd = fixture('file-indentation');
     const file = join(cwd, 'main.ana');

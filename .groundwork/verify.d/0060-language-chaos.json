@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "language-chaos": {
+      "command": "bun .groundwork/scripts/language-chaos.ts",
+      "expect": "Bounded synthetic faults return located errors without corrupting source, and healthy authoring/CLI baselines recover; unusual valid formatting preserves structure and is idempotent",
+      "kind": "workflow",
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/cli/**", "packages/lint/**", "packages/fmt/**", ".groundwork/scripts/language-chaos.ts"],
+      "covers": ["language-fault-recovery"],
+      "artifacts": ["manifest.json", "language-chaos.json", "summary.md"],
+      "result": "result.json"
+    }
+  },
+  "behaviours": {
+    "language-fault-recovery": {
+      "description": "Language tools retain bounded, located responses and restore valid authoring state after incomplete edits, module changes, invalid configuration and malformed stdin",
+      "entry": "bun .groundwork/scripts/language-chaos.ts after bundle build",
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/cli/**", "packages/lint/**", "packages/fmt/**"],
+      "guide": ".groundwork/guides/language-chaos.md"
+    }
+  }
+}

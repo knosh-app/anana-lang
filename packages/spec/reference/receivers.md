@@ -787,6 +787,16 @@ receiver.lowercase(): Text
 Convert text to lowercase.
 
 ```text
+receiver.replace(pattern: Text, replacement: Text): Text
+```
+
+Replace the first regular-expression match in text. This is pure text computation.
+
+Effects: `pure`. Capabilities: None. Failure families: `Validation`. Cost: 1. Retry: `never`.
+
+Implemented as an intrinsic/descriptor, not an ordinary broker dispatch.
+
+```text
 receiver.get_json(source?: Connection | URL | Text, schema?: Schema, path?: Text, as?: Schema): Any
 ```
 
@@ -912,12 +922,4 @@ Create a native event. start/end are ISO Text, or date-only Text when allDay is 
 Effects: `write`. Capabilities: `calendar:write`. Failure families: `ActionFailure`. Cost: 100. Retry: `idempotent`.
 
 Introduced in catalogue `1.1.0`.
-
-## Text replacement compatibility receiver
-
-The baseline interpreter additionally accepts Text `.replace(pattern, replacement)`. This lowering uses the raw replacement contract but is absent from the editor receiver-signature list. The explicit imported `std.regex.replace` is the fully described module spelling.
-
-```text
-receiver.replace(pattern: Text, replacement: Text): Text
-```
 

@@ -1,8 +1,8 @@
 import { analyzeDocument, type ScriptDocument } from './snapshot/ananascript/language-service';
 import { analyzeScript, analyzeScriptForAuthoring, type SemanticFacts, type ExpressionFact } from './snapshot/ananascript/analyzer';
-import { parseScriptForAuthoring, scriptKeywords } from './snapshot/ananascript/parser';
+import { parseScriptForAuthoring } from './snapshot/ananascript/parser';
 import { normalizeScriptSource, resolveScriptImport } from './snapshot/ananascript/source-set';
-import { isSourceModuleSymbol, type ModuleSymbol } from './snapshot/ananascript/module-linking';
+import { isSourceModuleSymbol, type ModuleSymbol, type ScriptModuleGraph } from './snapshot/ananascript/module-linking';
 import type { AnalysisOptions, Diagnostic, Expression, ScriptProgram, ScriptSourceSet, ScriptType, SourceRange } from './snapshot/ananascript/types';
 import { assertFormulaKey } from './snapshot/formulas-values';
 
@@ -25,6 +25,7 @@ export interface Occurrence extends SourceRange {
   prefix?: string;
   suffix?: string;
 }
+type RenameEdit = { path: string; from: number; to: number; text: string };
 const contains = (range: SourceRange, offset: number) => range.from <= offset && offset < range.to;
 const width = (range: SourceRange) => range.to - range.from;
 const namedKinds = new Set(['thing', 'action', 'automation', 'scene', 'component', 'module', 'state', 'load']);
@@ -47,6 +48,15 @@ function walk(value: unknown, visit: (node: Record<string, any>) => void) {
   }
 }
 
+function moduleScopeAt(graph: ScriptModuleGraph, range: SourceRange) {
+  let scope = graph.scopeAt(range);
+  // A file-wide module has the same span as its file, but is the inner lexical scope.
+  for (const candidate of graph.scopes.values()) {
+    if (candidate.outer === scope && candidate.container.from === scope.container.from && candidate.container.to === scope.container.to) scope = candidate;
+  }
+  return scope;
+}
+
 /** A bounded, immutable source revision. It never executes a script or calls a host. */
 export class SemanticProject {
   readonly sources: ScriptSourceSet;
@@ -56,10 +66,13 @@ export class SemanticProject {
   readonly diagnostics: Diagnostic[];
   readonly facts: SemanticFacts;
   private readonly documents = new Map<string, ScriptDocument>();
+  private readonly identityTokens = new Map<string, ParsedFile['tokens']>();
   private readonly moduleSymbols = new Map<string, string>();
   private readonly fields = new WeakMap<object, Map<string, string>>();
   private readonly typeFields = new Map<string, Map<string, string>>();
   private readonly fieldGroups = new Map<string, ReadonlyMap<string, string>>();
+  private readonly fieldLinks = new Map<string, Set<string>>();
+  private readonly components = new Set<string>();
   private readonly sceneActions: { owner: SourceRange; symbol: string }[] = [];
   private readonly occurrenceKeys = new Set<string>();
 
@@ -73,11 +86,13 @@ export class SemanticProject {
       });
       files[path] = parsed.program;
       this.parsed.set(path, parsed);
+      this.identityTokens.set(path, [...parsed.tokens, ...parsed.embeddedTokens].sort((a, b) => a.from - b.from || a.to - b.to));
     }
     const program = { ...files[this.sources.entry]!, files, sourceSet: this.sources };
     this.diagnostics = analyzeScript(this.sources, options).diagnostics;
     this.facts = analyzeScriptForAuthoring(program, options);
     this.indexDeclarations();
+    this.indexFieldConstraints();
     this.indexExpressions();
     this.indexAnnotations();
   }
@@ -102,7 +117,8 @@ export class SemanticProject {
   references(path: string, offset: number, includeDeclaration = true): Occurrence[] {
     const occurrence = this.at(path, offset);
     if (!occurrence) return [];
-    return this.occurrences.filter((item) => item.symbol === occurrence.symbol && (includeDeclaration || !item.declaration));
+    const symbols = this.relatedFields(occurrence.symbol);
+    return this.occurrences.filter((item) => symbols.has(item.symbol) && (includeDeclaration || !item.declaration));
   }
   importAt(path: string, offset: number): string | undefined {
     for (const fact of this.facts.expressions.values()) {
@@ -111,25 +127,64 @@ export class SemanticProject {
       catch { return undefined; }
     }
   }
-  rename(path: string, offset: number, name: string): { path: string; from: number; to: number; text: string }[] {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || scriptKeywords.includes(name) || ['true', 'false', 'empty'].includes(name)) throw new Error('Use a non-keyword AnanaScript identifier.');
+  rename(path: string, offset: number, name: string): RenameEdit[] {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error('Use an AnanaScript identifier.');
     const symbol = this.definition(path, offset);
     if (!symbol) throw new Error('This token has no editable source declaration.');
+    if (this.components.has(symbol.id) && !/^[A-Z]/.test(name)) throw new Error('Component names start with an uppercase letter.');
     if (symbol.kind === 'property') {
       assertFormulaKey(name);
-      const sibling = this.fieldGroups.get(symbol.id)?.get(name);
-      if (sibling && sibling !== symbol.id) throw new Error(`The record already has a ${name} field.`);
+      for (const id of this.relatedFields(symbol.id)) {
+        const sibling = this.fieldGroups.get(id)?.get(name);
+        if (sibling && sibling !== id) throw new Error(`The record already has a ${name} field.`);
+      }
     }
     const references = this.references(path, offset);
+    this.checkCapture(symbol, name, references);
+    const edits = new Map<string, RenameEdit>();
+    for (const item of references) edits.set(`${item.path}:${item.from}:${item.to}`, { path: item.path, from: item.from, to: item.to, text: `${item.prefix ?? ''}${name}${item.suffix ?? ''}` });
+    const result = [...edits.values()];
+    this.checkRename(result, references, symbol.name, name);
+    return result;
+  }
+  private checkCapture(symbol: NamedSymbol, name: string, references: Occurrence[]) {
+    if (symbol.kind === 'property' || name === symbol.name) return;
     for (const scope of [...this.facts.scopes, ...[...this.facts.expressions.values()].map((fact) => fact.scope)]) {
       const path = scope.path ?? this.sources.entry;
       const current = scope.bindings.get(symbol.name)?.origin;
-      const existing = scope.bindings.get(name)?.origin;
-      if (current && this.originId(symbol.name, current, path) === symbol.id && existing && this.originId(name, existing, path) !== symbol.id) throw new Error(`Renaming to ${name} would capture an existing binding.`);
+      const existing = scope.bindings.get(name);
+      if (!current || this.originId(symbol.name, current, path) !== symbol.id || !existing) continue;
+      if (existing.origin && this.originId(name, existing.origin, path) === symbol.id) continue;
+      const usedHere = references.some((item) => !item.declaration && item.path === path && item.from >= scope.from && item.to <= scope.to);
+      if (existing.origin || usedHere) throw new Error(`Renaming to ${name} would capture an existing binding.`);
     }
-    const edits = new Map<string, { path: string; from: number; to: number; text: string }>();
-    for (const item of references) edits.set(`${item.path}:${item.from}:${item.to}`, { path: item.path, from: item.from, to: item.to, text: `${item.prefix ?? ''}${name}${item.suffix ?? ''}` });
-    return [...edits.values()];
+  }
+  private checkRename(edits: RenameEdit[], references: Occurrence[], oldName: string, name: string) {
+    const files = { ...this.sources.files };
+    for (const edit of [...edits].sort((a, b) => b.from - a.from)) files[edit.path] = files[edit.path]!.slice(0, edit.from) + edit.text + files[edit.path]!.slice(edit.to);
+    const renamed = new SemanticProject({ entry: this.sources.entry, files }, this.options);
+    const moved = (path: string, offset: number) => offset + edits.filter((edit) => edit.path === path && edit.to <= offset).reduce((shift, edit) => shift + edit.text.length - (edit.to - edit.from), 0);
+    const errors = this.diagnostics.filter((item) => item.severity === 'error').map((item) => ({
+      ...item,
+      path: item.path ?? this.sources.entry,
+      from: moved(item.path ?? this.sources.entry, item.from),
+      to: moved(item.path ?? this.sources.entry, item.to),
+      renamedMessage: item.message.replace(/\b[A-Za-z_][A-Za-z0-9_]*\b/g, (identifier) => identifier === oldName ? name : identifier),
+    }));
+    for (const item of renamed.diagnostics) {
+      if (item.severity !== 'error') continue;
+      const existing = errors.findIndex((previous) => previous.path === (item.path ?? this.sources.entry) && previous.code === item.code && previous.from === item.from && previous.to === item.to && (previous.message === item.message || previous.renamedMessage === item.message));
+      if (existing < 0) throw new Error(`Renaming to ${name} is not valid in this context: ${item.message}`);
+      errors.splice(existing, 1);
+    }
+    for (const item of references) {
+      const original = this.symbols.get(item.symbol)!;
+      const declaration = references.find((reference) => reference.symbol === item.symbol && reference.declaration);
+      const declarationOffset = moved(original.path, original.selection.from) + (declaration?.prefix?.length ?? 0);
+      const offset = moved(item.path, item.from) + (item.prefix?.length ?? 0);
+      const resolved = renamed.definition(item.path, offset);
+      if (resolved?.path !== original.path || resolved.selection.from !== declarationOffset) throw new Error(`Renaming to ${name} would change the meaning of a reference.`);
+    }
   }
   scopeAt(path: string, offset: number) {
     return [...this.facts.scopes, ...[...this.facts.expressions.values()].map((fact) => fact.scope)]
@@ -138,7 +193,7 @@ export class SemanticProject {
   }
 
   private nameRange(path: string, name: string, range: SourceRange): SourceRange | undefined {
-    return this.parsed.get(path)?.tokens.find((token) => token.kind === 'ident' && token.text === name && token.from >= range.from && token.to <= range.to);
+    return this.identityTokens.get(path)?.find((token) => token.kind === 'ident' && token.text === name && token.from >= range.from && token.to <= range.to);
   }
   private originId(name: string, origin: SourceRange, fallback: string): string | undefined {
     const path = origin.path ?? fallback;
@@ -172,6 +227,11 @@ export class SemanticProject {
     for (const [path, parsed] of this.parsed) {
       walk(parsed.program, (node) => {
         if (namedKinds.has(node.kind) && node.name) this.declare(node.name, node as SourceRange, path, symbolKind(node.kind), node.type);
+        if (node.kind === 'component') {
+          const id = this.originId(node.name, node as SourceRange, path);
+          if (id) this.components.add(id);
+        }
+        if (node.fieldRanges && node.fields) this.declareStructuralFields(node as ScriptType, path);
         if (node.kind === 'thing') {
           const fields = new Map<string, string>();
           for (const field of node.fields) {
@@ -208,10 +268,10 @@ export class SemanticProject {
       let from = fact.node.from;
       for (const entry of fact.node.entries) {
         const range = { from, to: entry.value.to };
-        const token = this.parsed.get(path)?.tokens.find((token) => token.from >= from && token.to <= entry.value.to && (token.text === entry.key || token.value === entry.key));
-        const expected = this.field(fact.expected, entry.key, fact.node);
-        const id = expected ?? this.declare(entry.key, range, path, 'property', fact.type.fields[entry.key], token);
-        if (expected && token) this.add(expected, path, token);
+        const token = this.identityTokens.get(path)?.find((token) => token.from >= from && token.to <= entry.value.to && (token.text === entry.key || token.value === entry.key));
+        let selection = token;
+        if (token?.kind === 'string') selection = { ...token, from: token.from + 1, to: token.to - 1 };
+        const id = this.declare(entry.key, range, path, 'property', fact.type.fields[entry.key], selection);
         if (id) fields.set(entry.key, id);
         from = entry.value.to;
       }
@@ -220,15 +280,80 @@ export class SemanticProject {
     }
   }
 
+  private declareStructuralFields(value: ScriptType, path: string) {
+    const fields = new Map<string, string>();
+    for (const [name, range] of Object.entries(value.fieldRanges ?? {})) {
+      const id = this.declare(name, range, range.path ?? path, 'property', value.fields?.[name]);
+      if (id) fields.set(name, id);
+    }
+    if (value.fields) this.fields.set(value.fields, fields);
+    for (const id of fields.values()) this.fieldGroups.set(id, fields);
+  }
+  private relatedFields(id: string): Set<string> {
+    const related = new Set([id]);
+    for (const field of related) for (const linked of this.fieldLinks.get(field) ?? []) related.add(linked);
+    return related;
+  }
+  private linkFields(left: string | undefined, right: string | undefined) {
+    if (!left || !right || left === right) return;
+    for (const [from, to] of [[left, right], [right, left]] as const) {
+      const links = this.fieldLinks.get(from) ?? new Set<string>();
+      links.add(to);
+      this.fieldLinks.set(from, links);
+    }
+  }
+  private indexFieldConstraints() {
+    for (const fact of this.facts.expressions.values()) {
+      if (fact.expected && this.facts.accepts(fact.type, fact.expected)) this.linkFieldTypes(fact.type, fact.expected, fact.node);
+    }
+  }
+  /** Field identities are connected by actual assignments and arguments, never spelling alone. */
+  private linkFieldTypes(actual: ScriptType, expected: ScriptType, at: SourceRange, seen = new Map<ScriptType, Set<ScriptType>>()): void {
+    const compared = seen.get(actual) ?? new Set<ScriptType>();
+    if (compared.has(expected)) return;
+    compared.add(expected);
+    seen.set(actual, compared);
+    if (actual.name === 'Optional' && actual.args?.[0]) return this.linkFieldTypes(actual.args[0], expected, at, seen);
+    if (expected.name === 'Optional' && expected.args?.[0]) return this.linkFieldTypes(actual, expected.args[0], at, seen);
+    if (actual.name === 'Union') {
+      for (const variant of actual.args ?? []) this.linkFieldTypes(variant, expected, at, seen);
+      return;
+    }
+    if (expected.name === 'Union') {
+      for (const variant of expected.args ?? []) if (this.facts.accepts(actual, variant)) this.linkFieldTypes(actual, variant, at, seen);
+      return;
+    }
+    if (actual.name === expected.name && actual.args && expected.args) {
+      for (const [index, item] of actual.args.entries()) {
+        const target = expected.args[index];
+        if (target) this.linkFieldTypes(item, target, at, seen);
+      }
+    }
+    const graph = this.facts.graph;
+    const scope = graph && moduleScopeAt(graph, at);
+    if (graph && scope) {
+      if (!actual.fields) actual = graph.annotationType(actual, scope);
+      if (!expected.fields) expected = graph.annotationType(expected, scope);
+    }
+    if (!actual.fields || !expected.fields) return;
+    for (const [name, target] of Object.entries(expected.fields)) {
+      const source = actual.fields[name];
+      if (!source) continue;
+      this.linkFields(this.field(actual, name, at), this.field(expected, name, at));
+      this.linkFieldTypes(source, target, at, seen);
+    }
+  }
+
   private binding(name: string, fact: ExpressionFact): string | undefined {
     const path = fact.node.path ?? fact.scope.path ?? this.sources.entry;
     const binding = fact.scope.bindings.get(name);
     if (binding?.origin) return this.originId(name, binding.origin, path);
+    if (binding && !binding.type.moduleExport && !binding.declaration && binding.storage !== 'handler') return;
     const sceneAction = this.sceneActions.find((item) => item.owner.path === path && contains(item.owner, fact.node.from) && this.symbols.get(item.symbol)?.name === name);
     if (sceneAction) return sceneAction.symbol;
     const graph = this.facts.graph;
     if (!graph) return;
-    return this.sourceSymbol(graph.lookup(graph.scopeAt({ ...fact.node, path }), name));
+    return this.sourceSymbol(graph.lookup(moduleScopeAt(graph, { ...fact.node, path }), name));
   }
   private moduleOf(node: Expression): ModuleSymbol | undefined {
     const graph = this.facts.graph;
@@ -236,7 +361,7 @@ export class SemanticProject {
     if (!graph || !fact) return;
     if (fact.type.moduleExport) return graph.symbol(fact.type.moduleExport);
     const locals = new Map([...fact.scope.bindings].map(([name, value]) => [name, value.type.moduleExport ? graph.symbol(value.type.moduleExport) : undefined]));
-    return graph.expression(node, graph.scopeAt(node), locals);
+    return graph.expression(node, moduleScopeAt(graph, node), locals);
   }
   private member(owner: ModuleSymbol | undefined, name: string): ModuleSymbol | undefined {
     const graph = this.facts.graph;
@@ -253,8 +378,12 @@ export class SemanticProject {
       if (fields.size === 1) return [...fields][0];
       return;
     }
+    const range = value.fieldRanges?.[name];
+    if (range) return this.originId(name, range, range.path ?? at?.path ?? this.sources.entry);
     const symbol = this.facts.graph?.symbol(value.name);
     if (symbol && isSourceModuleSymbol(symbol) && symbol.declaration?.kind === 'thing') {
+      const alias = symbol.declaration.fields[0];
+      if (alias?.name === '*alias') return this.field(alias.type, name, { ...symbol.range, path: symbol.scope.path });
       const field = symbol.declaration.fields.find((field) => field.name === name);
       if (field) return this.originId(name, field, symbol.scope.path);
     }
@@ -271,23 +400,20 @@ export class SemanticProject {
     for (const fact of this.facts.expressions.values()) {
       const node = fact.node;
       const path = node.path ?? this.sources.entry;
-      if (node.kind === 'variable') this.add(this.binding(node.name, fact), path, node);
+      if (node.kind === 'variable') this.add(this.binding(node.name, fact), path, node, false, !!fact.write);
       if (node.kind === 'member' && node.key.kind === 'literal' && typeof node.key.value === 'string') {
         const name = node.key.value;
         const symbol = this.sourceSymbol(this.member(this.moduleOf(node.object), name)) ?? this.field(this.facts.expressions.get(node.object)?.type, name, node.object);
-        const token = this.parsed.get(path)?.tokens.find((token) => token.from === node.key.from);
+        const token = this.identityTokens.get(path)?.find((token) => token.from === node.key.from);
         let range = node.key;
         if (token?.kind === 'string') range = { ...node.key, from: token.from + 1, to: token.to - 1 };
-        this.add(symbol, path, range);
+        this.add(symbol, path, range, false, !!fact.write);
       }
       if (node.kind === 'call') this.callReferences(fact);
       if (node.kind === 'element') this.tagReferences(fact);
     }
     for (const step of this.facts.statements) {
       const path = step.path ?? this.sources.entry;
-      if (step.kind === 'assign') {
-        for (const item of this.occurrences) if (item.path === path && item.from >= step.target.from && item.to <= step.target.to) item.write = true;
-      }
       if (step.kind !== 'bind' || !step.bindings) continue;
       for (const binding of step.bindings) {
         const symbol = this.sourceSymbol(this.member(this.moduleOf(step.value), binding.property)) ?? this.field(this.facts.expressions.get(step.value)?.type, binding.property, step.value);
@@ -331,7 +457,7 @@ export class SemanticProject {
     const node = fact.node;
     if (node.kind !== 'element' || !node.tag) return;
     const path = node.path ?? this.sources.entry;
-    const fileTokens = this.parsed.get(path)!.tokens;
+    const fileTokens = this.identityTokens.get(path)!;
     const tokens = fileTokens.filter((token) => token.kind === 'ident' && token.from >= node.tagRange.from && token.to <= node.tagRange.to);
     const closing = fileTokens.findLast((token) => token.kind === 'markup_close' && token.from >= node.tagRange.to && token.to < node.to);
     const closingTokens = closing ? fileTokens.filter((token) => token.kind === 'ident' && token.from >= closing.to && token.to < node.to) : [];
@@ -341,7 +467,7 @@ export class SemanticProject {
         this.add(this.binding(token.text, fact), path, token);
         if (closingTokens[index]?.text === token.text) this.add(this.binding(token.text, fact), path, closingTokens[index]!);
         const binding = fact.scope.bindings.get(token.text)?.type.moduleExport;
-        owner = binding ? this.facts.graph?.symbol(binding) : this.facts.graph?.lookup(this.facts.graph.scopeAt(node), token.text);
+        owner = binding ? this.facts.graph?.symbol(binding) : this.facts.graph?.lookup(moduleScopeAt(this.facts.graph, node), token.text);
       } else {
         owner = this.member(owner, token.text);
         this.add(this.sourceSymbol(owner), path, token);
@@ -360,12 +486,12 @@ export class SemanticProject {
     if (!graph) return;
     for (const [path, parsed] of this.parsed) {
       for (const range of parsed.typeRanges) {
-        const tokens = parsed.tokens.filter((token) => token.from >= range.from && token.to <= range.to);
+        const tokens = this.identityTokens.get(path)!.filter((token) => token.from >= range.from && token.to <= range.to);
         let owner: ModuleSymbol | undefined;
         for (let index = 0; index < tokens.length; index++) {
           const token = tokens[index]!;
           if (token.kind !== 'ident' || tokens[index + 1]?.text === ':') continue;
-          const scope = graph.scopeAt({ ...token, path });
+          const scope = moduleScopeAt(graph, { ...token, path });
           if (tokens[index - 1]?.text === '.') owner = this.member(owner, token.text);
           else owner = graph.lookup(scope, token.text);
           const binding = this.scopeAt(path, token.from)?.bindings.get(token.text);

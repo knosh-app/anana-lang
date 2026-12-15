@@ -173,7 +173,7 @@ automation report(message: Text = "Ready") on command("Report") {
 }
 ```
 
-An automation declares optional typed inputs, optional `with activation(...)`, a required `on trigger`, an optional pure `where` guard, and a body. The delivered snapshot is named `event`. A false guard stops before the body. `command`, `schedule`, `webhook`, and `events.document/workspace/teamspace.*` are imported trigger descriptors. Trigger configuration and activation are read as inert metadata; calling a trigger is not an ordinary runtime host action. The [module reference](reference/modules.md) defines exact trigger parameters.
+An automation declares optional typed inputs, optional `with activation(...)`, a required `on trigger`, an optional pure `where` guard, and a body. The delivered snapshot is named `event`. A false guard stops before the body. `command`, `schedule`, `webhook`, and `events.document/workspace/teamspace.*` are imported trigger descriptors. Trigger configuration and activation are read as inert metadata; calling a trigger is not an ordinary runtime host action. Activation options are named arguments, each supplied once, with static values (literals, imported constructors, or declaration descriptors); the host defines which option names it accepts. The [module reference](reference/modules.md) defines exact trigger parameters.
 
 Activation identity, grants, schedules, event delivery, deduplication, and credential ownership belong to the host. A reference constructor creates an inert handle, never permission. `core.automation.start` requests a durable child through the broker. Scene-only helpers cannot be selected as durable actions or called from automation/top-level durable paths.
 

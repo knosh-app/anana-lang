@@ -1,7 +1,10 @@
 --- a/packages/language/src/snapshot/ananascript/language-service.ts
 +++ b/packages/language/src/snapshot/ananascript/language-service.ts
-@@ -8,8 +8,6 @@
+@@ -6,14 +6,21 @@
+   type SemanticFacts,
+ } from './analyzer';
  import { resolveType, typeText } from './ast';
++import { typeSource } from './type-resolution';
  import {
    entrySource,
 -  resolveCallee,
@@ -9,7 +12,19 @@
    scriptModuleGraph,
    adoptModuleGraph,
  } from './authoring';
-@@ -23,7 +21,7 @@
+ import { type } from './catalogue';
++import {
++  contextualDocumentation,
++  contextualSignatures,
++  contextualWords,
++  hookPhases,
++  sceneModifiers,
++  type ContextualWord,
++} from '../../contextual-words';
+ import { builtinModuleSpecifiers, getBuiltinModule } from './modules';
+ import {
+   intrinsicAnnotationTypes,
+@@ -23,16 +30,21 @@
  } from './module-linking';
  import {
    parseScriptForAuthoring,
@@ -18,7 +33,36 @@
    scriptKeywords,
    type ScriptToken,
  } from './parser';
-@@ -78,6 +76,9 @@
+ import { memberFields, methodSignatures, type CallableSignature } from './signatures';
+-import { sceneCatalogue } from './scene-catalogue';
++import { sceneCatalogue, type SceneComponentDefinition } from './scene-catalogue';
+ import { normalizeScriptSource } from './source-set';
+ import type {
+   AnalysisOptions,
++  Declaration,
+   Diagnostic,
++  LoadDeclaration,
++  ModuleDeclaration,
++  SceneDeclaration,
++  StateDeclaration,
+   Expression,
+   HostParameter,
+   ScriptProgram,
+@@ -43,6 +55,13 @@
+   Step,
+ } from './types';
+ 
++export {
++  contextualDocumentation,
++  contextualSignatures,
++  contextualWords,
++  type ContextualWord,
++} from '../../contextual-words';
++
+ export type ScriptCompletionKind =
+   | 'variable'
+   | 'parameter'
+@@ -78,6 +97,9 @@
    activeParameter: number;
  }
  export interface ScriptDocument {
@@ -28,7 +72,52 @@
    diagnostics: Diagnostic[];
    completionAt(offset: number): ScriptCompletion[];
    hoverAt(offset: number): ScriptHover | undefined;
-@@ -167,15 +168,6 @@
+@@ -93,11 +115,13 @@
+ };
+ // The engine's intrinsic annotation vocabulary; native host types need a core.types import.
+ const builtinTypes = [...intrinsicAnnotationTypes];
++const activationDocumentation =
++  'Named static activation options passed to the host as inert metadata: activation(name: value, ...). Each option is named once; values are static literals, imported constructors, or declaration descriptors. The host defines which option names it accepts.';
+ const keywordDocumentation: Record<string, string> = {
+   type: 'Declare a record shape or a type alias.',
+   action: 'Declare a reusable action with typed inputs and an optional result type.',
+   automation: 'Declare a triggered automation.',
+-  on: 'Introduce an automation trigger.',
++  on: 'Introduce the trigger of an automation or scene.',
+   where: 'Check a pure condition before an automation starts.',
+   let: 'Declare a mutable local value.',
+   if: 'Choose a block using a Boolean condition.',
+@@ -120,8 +144,8 @@
+   stop: 'End the run.',
+   skip: 'Continue with the next loop item.',
+   break: 'Exit the current loop.',
+-  with: 'Introduce automation activation options.',
+-  activation: 'Configure who the automation runs as.',
++  with: 'Introduce automation activation options, or scene state and load modifiers.',
++  activation: activationDocumentation,
+   and: 'Require both Boolean conditions.',
+   or: 'Require either Boolean condition.',
+   not: 'Negate a Boolean condition.',
+@@ -141,11 +165,16 @@
+ };
+ 
+ const contains = (range: SourceRange, offset: number) => range.from <= offset && offset <= range.to;
++/** Hover targets the character under the pointer, then a range ending at the pointer. */
++const underPointer = <T extends SourceRange>(items: readonly T[], offset: number) =>
++  items.find((item) => item.from <= offset && offset < item.to) ??
++  items.find((item) => item.from < item.to && item.to === offset);
+ const width = (range: SourceRange) => range.to - range.from;
+ const signatureLabel = (signature: CallableSignature) =>
+-  `${signature.name}(${signature.parameters.map(parameterLabel).join(', ')}) → ${typeText(signature.output)}`;
++  `${signature.name}(${signature.parameters.map(parameterLabel).join(', ')}) → ${typeSource(signature.output)}`;
++// API labels keep importable source names (DocumentRef, Percentage), not diagnostic aliases.
+ const parameterLabel = (parameter: HostParameter) =>
+-  `${parameter.name}${parameter.optional ? '?' : ''}: ${typeText(parameter.type)}`;
++  `${parameter.name}${parameter.optional ? '?' : ''}: ${typeSource(parameter.type)}`;
+ const code = (text: string) => `\`\`\`ananascript\n${text}\n\`\`\``;
+ 
+ interface CallContext {
+@@ -167,15 +196,6 @@
    return `${up ? '../'.repeat(up) : './'}${target.slice(shared).join('/')}`;
  };
  
@@ -44,7 +133,7 @@
  function sourceSetOf(source: ScriptSourceInput): ScriptSourceSet | undefined {
    try {
      return normalizeScriptSource(source);
-@@ -184,20 +176,21 @@
+@@ -184,20 +204,21 @@
    }
  }
  
@@ -75,7 +164,7 @@
   */
  export function analyzeDocument(
    source: ScriptSourceInput,
-@@ -210,10 +203,10 @@
+@@ -210,26 +231,32 @@
    readonly diagnostics: Diagnostic[];
    private readonly source: string;
    private readonly sources?: ScriptSourceSet;
@@ -87,9 +176,11 @@
 -  private readonly facts: SemanticFacts;
 +  readonly facts: SemanticFacts;
    private readonly expressions: ExpressionFact[];
++  private readonly queryExpressions: ExpressionFact[];
    private readonly functions: CallableSignature[];
++  private readonly contextual: ContextualWord[];
  
-@@ -221,7 +214,7 @@
+   constructor(input: ScriptSourceInput, options: AnalysisOptions) {
      this.source = entrySource(input);
      this.sources = sourceSetOf(input);
      const entry = this.sources?.entry ?? 'main.ana';
@@ -97,17 +188,72 @@
 +    this.diagnostics = analyzeScript(input, options).diagnostics;
      this.parsed = parseScriptForAuthoring(this.source);
      this.program = linkedProgram(this.parsed.program, this.sources);
-     this.facts = analyzeScriptForAuthoring(this.program, options);
-@@ -229,7 +222,7 @@
+-    this.facts = analyzeScriptForAuthoring(this.program, options);
++    const recovered = this.parsed.interpolations.filter((item) => item.recovered).map((item) => item.expression);
++    this.facts = analyzeScriptForAuthoring(this.program, options, recovered);
+     // Semantic queries use the analyzer's own graph, not a second link of the same sources.
      this.graph = this.facts.graph
        ? adoptModuleGraph(this.facts.graph)
        : scriptModuleGraph(this.program);
 -    this.expressions = [...this.facts.expressions.values()];
-+    this.expressions = [...this.facts.expressions.values()].filter((fact) => (fact.node.path ?? entry) === entry);
++    const local = [...this.facts.expressions.values()].filter((fact) => (fact.node.path ?? entry) === entry);
++    // Recovered interpolation facts serve completion queries only, never hover or identity.
++    this.queryExpressions = local;
++    this.expressions = local.filter((fact) => !fact.recovered);
      // Only user declarations are ambient; built-ins arrive through imports.
      const sceneFunctions: CallableSignature[] = this.parsed.program.declarations.flatMap(
        (declaration) => {
-@@ -306,8 +299,11 @@
+@@ -249,6 +276,7 @@
+       },
+     );
+     this.functions = [...this.facts.actions, ...sceneFunctions];
++    this.contextual = contextualWords(this.parsed.program, this.parsed.tokens);
+   }
+ 
+   completionAt(position: number): ScriptCompletion[] {
+@@ -262,9 +290,7 @@
+     const destructured = this.destructureCompletions(offset, range);
+     if (destructured) return destructured;
+     const member = this.memberAt(offset);
+-    if (member) return this.memberCompletions(member, range);
+-    if (this.parsed.typeRanges.some((item) => contains(item, offset)))
+-      return this.typeCompletions(range);
++    if (member) return this.memberCompletions(member, range, !!this.activationAt(offset));
+     const preceding = this.parsed.tokens.filter(
+       (token) => token.to <= range.from && token.kind !== 'eof',
+     );
+@@ -286,13 +312,21 @@
+       ];
+     }
+ 
+-    const call = this.callAt(offset);
++    if (this.inTypePosition(offset)) return this.typeCompletions(range);
++    const contextual = this.contextualCompletions(offset, range);
++    if (contextual) return contextual;
++    const activation = this.activationAt(offset);
++    // Option names are host-defined, so only the value position has suggestions.
++    if (activation) return activation.value ? this.activationValueCompletions(offset, range) : [];
++    const call = activation ? undefined : this.callAt(offset);
+     const fact = this.expressionAt(offset);
+     const scope = this.scopeAt(offset);
+     const parameter = call?.signatures[0]?.parameters[call.parameterIndex];
+     const expected = this.resolve(fact?.expected ?? parameter?.type ?? any);
+     const token = this.tokenAt(offset);
+-    const literalRange = token?.kind === 'string' || token?.kind === 'number' ? token : range;
++    const interpolated = token ? this.interpolationAt(token, offset) : undefined;
++    const literal = !interpolated && (token?.kind === 'string' || token?.kind === 'number');
++    const literalRange = literal ? token! : range;
+     const canonicalChoices = (parameter?.completionChoices ?? []).flatMap((literal) =>
+       this.literalCompletions({ name: 'Literal', literal }, literalRange),
+     );
+@@ -300,14 +334,17 @@
+       ...this.literalCompletions(expected, literalRange),
+       ...canonicalChoices,
+     ]);
+-    if (token?.kind === 'string' || token?.kind === 'number') return choices;
++    if (literal) return choices;
+     const fields = this.recordCompletions(offset, range);
+     if (fields) return fields;
  
      const result = [...choices];
      for (const [name, binding] of scope?.bindings ?? []) {
@@ -121,36 +267,515 @@
        result.push(
          this.valueCompletion(name, binding.kind ?? 'variable', binding.type, range, expected),
        );
-@@ -342,7 +338,8 @@
+@@ -342,8 +379,9 @@
          });
        }
      }
 -    result.push(...this.callableCompletions(this.functions, 'function', range));
+-    const words = this.keywordsAt(offset, scope, !!call);
 +    const visibleFunctions = this.functions.filter((item) => scope?.bindings.has(item.name));
 +    result.push(...this.callableCompletions(visibleFunctions, 'function', range));
-     const words = this.keywordsAt(offset, scope, !!call);
++    const words = activation ? [] : this.keywordsAt(offset, scope, !!call || !!interpolated);
      // @import is an expression; offer it only where an ordinary value can start.
      if (words.includes('not'))
-@@ -428,6 +425,7 @@
+       result.push({
+@@ -360,7 +398,7 @@
+       expected.name === 'Schema' ||
+       expected.fields ||
+       (expected.name === 'Optional' && expected.args?.[0]?.fields) ||
+-      !call
++      (!call && !interpolated && !activation)
+     )
+       result.push(...this.typeCompletions(range, true));
+     for (const word of words)
+@@ -379,9 +417,18 @@
+ 
+   hoverAt(position: number): ScriptHover | undefined {
+     const offset = this.offset(position);
+-    if (this.inComment(offset)) return;
+-    const token = this.tokenAt(offset);
+-    if (!token || token.kind === 'eof' || token.kind === 'semi') return;
++    if (this.inComment(offset, true)) return;
++    const word = underPointer(this.contextual, offset);
++    if (word) return { range: { from: word.from, to: word.to }, contents: [word.documentation] };
++    const lexical = underPointer(
++      this.parsed.tokens.filter((item) => item.kind !== 'eof' && item.kind !== 'semi'),
++      offset,
++    );
++    if (!lexical) return;
++    const embedded = this.interpolationAt(lexical, offset);
++    // Inside an interpolation the pointer token comes from its own accepted token stream.
++    if (embedded && (embedded.interpolation.recovered || !embedded.pointer)) return;
++    const token = embedded?.pointer ?? lexical;
+     const range = { from: token.from, to: token.to };
+     const imported = this.importHover(token);
+     if (imported) return imported;
+@@ -419,15 +466,14 @@
+       if (value)
+         return {
+           range: attribute.nameRange,
+-          contents: [
+-            code(
+-              `${attribute.kind === 'prop' ? '' : `${attribute.kind}:`}${attribute.name}: ${typeText(value)}`,
+-            ),
+-          ],
++          contents: this.attributeContents(fact.node.tag, definition!, attribute.kind, attribute.name, value),
+         };
      }
++    // Punctuation is never labelled as the adjacent symbol.
++    if (token.kind === 'symbol') return;
      const declaration = this.facts.declarations.find(
        (entry) =>
 +        (entry.range.path ?? this.sources?.entry ?? 'main.ana') === (this.sources?.entry ?? 'main.ana') &&
          entry.name === token.text &&
          contains(entry.range, token.from) &&
          this.declarationName(entry.range, entry.name)?.from === token.from,
-@@ -451,7 +449,7 @@
+@@ -450,13 +496,15 @@
+     const call = this.expressions.find(
        (fact) => fact.node.kind === 'call' && this.callNameToken(fact.node)?.from === token.from,
      );
++    const named = this.namedArgumentHover(token);
++    if (named) return named;
      if (call?.node.kind === 'call') {
 -      const symbol = resolveCallee(this.program, call.node);
 +      const symbol = this.callSymbol(call.node);
        if (symbol) return { range, contents: this.symbolContents(token.text, symbol) };
        if (call.signatures?.length)
          return {
-@@ -562,7 +560,8 @@
+           range,
+-          contents: call.signatures.flatMap((signature) => [
++          contents: this.publicSignatures(call.node, call.signatures).flatMap((signature) => [
+             code(signatureLabel(signature)),
+             signature.description,
+           ]),
+@@ -478,15 +526,25 @@
+             signature.description,
+           ]),
+         };
+-      return { range, contents: [code(`${token.text}: ${typeText(member.type)}`)] };
++      const property = memberFields(receiver)[token.text];
++      // A property that is also a zero-argument method shares that operation's summary.
++      const summary = methods.find((entry) => !entry.parameters.length)?.description;
++      const owner = property
++        ? [summary ?? '', `Property of \`${typeText(this.resolve(receiver))}\`.`].filter(Boolean)
++        : [];
++      return { range, contents: [code(`${token.text}: ${typeText(member.type)}`), ...owner] };
+     }
+-    const fact = this.expressionAt(offset);
++    const fact = this.expressionAt(token.from);
+     if (fact?.node.kind === 'variable') {
+       const symbol = this.symbolOf(fact.node);
+       if (symbol && (!isSourceModuleSymbol(symbol) || symbol.declaration || symbol.namespace))
+         return { range, contents: this.symbolContents(token.text, symbol) };
+       return { range, contents: [code(`${token.text}: ${typeText(fact.type)}`)] };
+     }
++    if (token.kind === 'string' && this.parsed.typeRanges.some((item) => contains(item, token.from)))
++      return { range, contents: [code(token.text), 'Literal type.'] };
++    if (token.kind === 'string' && fact?.node.kind === 'literal')
++      return { range, contents: [code(`${token.text}: ${typeText(fact.type)}`)] };
+     const value = this.facts.types.get(token.text);
+     if (value)
+       return { range, contents: [code(this.describeType(token.text, this.resolve(value)))] };
+@@ -500,21 +558,9 @@
+ 
+   signatureHelpAt(position: number): ScriptSignatureHelp | undefined {
+     const call = this.callAt(this.offset(position));
+-    if (!call?.signatures.length) return;
+-    const activeSignature = Math.max(
+-      0,
+-      call.signatures.findIndex((signature) => {
+-        const args = call.node.args.slice(Number(!!call.node.method));
+-        let positional = 0;
+-        return args.every((argument) => {
+-          const parameter = argument.name
+-            ? signature.parameters.find((item) => item.name === argument.name)
+-            : signature.parameters[positional++];
+-          const actual = this.facts.expressions.get(argument.value)?.type;
+-          return !parameter || !actual || this.matches(actual, parameter.type);
+-        });
+-      }),
+-    );
++    if (!call?.signatures.length)
++      return this.contextualSignatureAt(this.offset(position)) ?? this.activationSignatureAt(this.offset(position));
++    const activeSignature = this.activeSignature(call.signatures, call.node);
+     const active = call.signatures[activeSignature]!;
+     let activeParameter = call.parameterIndex;
+     if (call.argument?.name)
+@@ -537,6 +583,360 @@
+     };
+   }
+ 
++  /**
++   * Inferred call signatures, with the raw public contract restored when inference only
++   * canonicalized names (DocumentRef → Document). Real specializations such as map's List<Number> stay.
++   */
++  private publicSignatures(node: Extract<Expression, { kind: 'call' }>, signatures: CallableSignature[]) {
++    const receiver = node.method && node.args[0] ? this.facts.expressions.get(node.args[0].value)?.type : undefined;
++    const raw = receiver ? methodSignatures(receiver).filter((entry) => entry.name === node.name) : [];
++    return signatures.map(
++      (signature) =>
++        raw.find(
++          (entry) =>
++            entry.parameters.length === signature.parameters.length &&
++            typeText(entry.output) === typeText(signature.output) &&
++            entry.parameters.every((item, index) => typeText(item.type) === typeText(signature.parameters[index]!.type)),
++        ) ?? signature,
++    );
++  }
++  /** The first overload whose parameters accept the supplied argument types. */
++  private activeSignature(signatures: CallableSignature[], node: Extract<Expression, { kind: 'call' }>) {
++    const args = node.args.slice(Number(!!node.method));
++    return Math.max(
++      0,
++      signatures.findIndex((signature) => {
++        let positional = 0;
++        return args.every((argument) => {
++          const parameter = argument.name
++            ? signature.parameters.find((item) => item.name === argument.name)
++            : signature.parameters[positional++];
++          const actual = this.facts.expressions.get(argument.value)?.type;
++          return !parameter || !actual || this.matches(actual, parameter.type);
++        });
++      }),
++    );
++  }
++  /** Innermost interpolation that contains the range; accepted ones only when requested. */
++  private interpolationOf(range: SourceRange, acceptedOnly = false) {
++    return this.parsed.interpolations
++      .filter((item) => (!acceptedOnly || !item.recovered) && item.from <= range.from && range.to <= item.to)
++      .sort((a, b) => width(a) - width(b))[0];
++  }
++  /** The token stream that owns a node: its innermost accepted interpolation, else the file. */
++  private tokensOf(range: SourceRange): readonly ScriptToken[] {
++    return this.interpolationOf(range, true)?.tokens ?? this.parsed.tokens;
++  }
++  /**
++   * The embedded expression under the pointer inside an interpolated string token. Recovered
++   * interpolations stay literal text: they supply a completion word but no semantic fact.
++   */
++  private interpolationAt(token: ScriptToken, offset: number) {
++    if (token.kind !== 'string') return;
++    const interpolation = this.interpolationOf({ from: offset, to: offset });
++    // An unterminated string or brace may end its interpolation at the token's (EOF) end.
++    if (!interpolation || interpolation.from <= token.from || interpolation.to > token.to) return;
++    const fact = interpolation.recovered
++      ? undefined
++      : this.expressions
++          .filter(
++            ({ node }) =>
++              node.kind !== 'literal' && contains(interpolation, node.from) && contains(interpolation, node.to) && contains(node, offset),
++          )
++          .sort((a, b) => width(a.node) - width(b.node))[0];
++    const ident = interpolation.tokens.find((item) => item.kind === 'ident' && contains(item, offset));
++    const pointer = underPointer(interpolation.tokens, offset);
++    return { interpolation, fact, token: ident, pointer };
++  }
++  private namedArgumentHover(token: ScriptToken): ScriptHover | undefined {
++    const option = this.declarationsOf('automation')
++      .flatMap((automation) => automation.activation ?? [])
++      .find((argument) => argument.name === token.text && argument.from === token.from);
++    if (option)
++      return {
++        range: { from: token.from, to: token.to },
++        contents: [
++          code(`${option.name}: ${typeText(this.facts.expressions.get(option.value)?.type ?? any)}`),
++          'Activation option passed to the host as static metadata. The host defines accepted option names.',
++        ],
++      };
++    for (const fact of this.expressions) {
++      if (fact.node.kind !== 'call') continue;
++      const argument = fact.node.args.find(
++        (item) => item.name === token.text && item.from === token.from,
++      );
++      if (!argument) continue;
++      const signatures = this.callSignatures(fact, fact.node);
++      const parameter = signatures[this.activeSignature(signatures, fact.node)]?.parameters.find(
++        (item) => item.name === argument.name,
++      );
++      if (!parameter) return;
++      return {
++        range: { from: token.from, to: token.to },
++        contents: [
++          code(parameterLabel(parameter)),
++          parameter.description ?? '',
++          `Input of \`${fact.node.name}\`.`,
++        ].filter(Boolean),
++      };
++    }
++  }
++  private attributeContents(
++    tag: string,
++    definition: SceneComponentDefinition,
++    kind: 'prop' | 'bind' | 'on',
++    name: string,
++    value: ScriptType,
++  ): string[] {
++    const label = `${kind === 'prop' ? '' : `${kind}:`}${name}: ${typeText(value)}`;
++    if (kind === 'bind')
++      return [code(label), `Binding of \`<${tag}>\`. Pass a writable state place; edits write back to it.`];
++    if (kind === 'on') return [code(label), `Event of \`<${tag}>\`. Pass a handler action.`];
++    const prop = definition.props[name]!;
++    const schema = prop.schema as {
++      minLength?: number | null;
++      maxLength?: number | null;
++      minValue?: number | null;
++      maxValue?: number | null;
++    };
++    const finite = (item: number | null | undefined): item is number =>
++      typeof item === 'number' && Number.isFinite(item);
++    const limits = [
++      finite(schema.minLength) ? `at least ${schema.minLength} characters` : '',
++      finite(schema.maxLength) ? `at most ${schema.maxLength} characters` : '',
++      finite(schema.minValue) ? `minimum ${schema.minValue}` : '',
++      finite(schema.maxValue) ? `maximum ${schema.maxValue}` : '',
++    ].filter(Boolean);
++    const status = `${prop.required ? 'Required' : 'Optional'} property of \`<${tag}>\`.`;
++    return [
++      code(label),
++      prop.description ?? '',
++      limits.length ? `${status} Limits: ${limits.join(', ')}.` : status,
++    ].filter(Boolean);
++  }
++  /** Declarations in the entry, including those nested in module blocks. */
++  private declarationsOf<K extends Declaration['kind']>(kind: K): Extract<Declaration, { kind: K }>[] {
++    const result: Extract<Declaration, { kind: K }>[] = [];
++    const visit = (owner: { declarations: Declaration[]; modules?: ModuleDeclaration[] }) => {
++      for (const declaration of owner.declarations)
++        if (declaration.kind === kind) result.push(declaration as Extract<Declaration, { kind: K }>);
++      owner.modules?.forEach(visit);
++    };
++    visit(this.parsed.program);
++    return result;
++  }
++  private tokenBefore(token: ScriptToken | undefined) {
++    if (!token) return;
++    const index = this.parsed.tokens.indexOf(token);
++    for (let at = index - 1; at >= 0; at--)
++      if (this.parsed.tokens[at]!.kind !== 'semi') return this.parsed.tokens[at];
++  }
++  /** Accepted metadata, plus a recovered interpolation's own metadata for completion only. */
++  private completionMetadata<K extends 'typeRanges' | 'keywordContexts'>(offset: number, key: K) {
++    const recovered = this.parsed.interpolations.filter((item) => item.recovered && contains(item, offset));
++    return [...this.parsed[key], ...recovered.flatMap((item) => item[key])] as (typeof this.parsed)[K];
++  }
++  private inTypePosition(offset: number) {
++    return this.completionMetadata(offset, 'typeRanges').some((item) => {
++      if (contains(item, offset)) return true;
++      if (item.from !== item.to) return false;
++      const gap = item.from >= offset ? this.source.slice(offset, item.from) : this.source.slice(item.to, offset);
++      return /^\s*$/.test(gap);
++    });
++  }
++  private keyword(label: string, range: SourceRange, documentation?: string, insertText = label): ScriptCompletion {
++    return {
++      label,
++      kind: 'keyword',
++      detail: 'keyword',
++      documentation,
++      insertText,
++      insertTextFormat: insertText === label ? 'plain' : 'snippet',
++      range,
++      sortText: `0:${label}`,
++    };
++  }
++  /** Positions where only contextual words or descriptors are legal; values would be wrong. */
++  private contextualCompletions(offset: number, range: SourceRange): ScriptCompletion[] | undefined {
++    const before = this.parsed.tokens
++      .filter((token) => token.to <= range.from && token.kind !== 'eof' && token.kind !== 'semi')
++      .at(-1);
++    if (!before) return;
++    const modifiers = this.modifierCompletions(offset, range, before);
++    if (modifiers) return modifiers;
++    const automation = this.declarationsOf('automation').find((item) => contains(item, offset));
++    if (before.text === 'with' && automation && offset <= automation.trigger.from)
++      return [this.keyword('activation', range, keywordDocumentation.activation, 'activation(${1})')];
++    if (before.text === 'on' && this.parsed.triggerRanges.some((item) => contains(item, offset)))
++      return this.triggerCompletions(offset, range);
++    const scene = this.declarationsOf('scene').find((item) => contains(item, offset));
++    if (scene && before.text === 'on' && this.isSceneItemStart(scene, this.tokenBefore(before), before.from))
++      return hookPhases.map((phase) =>
++        this.keyword(phase, range, contextualDocumentation[phase], phase === 'every' ? 'every(${1:1.minutes})' : phase),
++      );
++    if (scene && before.text === 'wait' && this.scopeAt(offset)?.scene)
++      return [this.keyword('for', range, contextualDocumentation.for)];
++    if (scene && this.isSceneItemStart(scene, before, offset))
++      return ['state', 'load', 'action', 'on', 'view', 'type'].map((word) =>
++        this.keyword(word, range, keywordDocumentation[word]),
++      );
++    const header = this.completionMetadata(offset, 'keywordContexts').filter(
++      (context) => ['on', 'with', 'where', 'in'].includes(context.word) && offset > context.from && offset <= context.to,
++    );
++    if (header.length)
++      return [...new Set(header.map((context) => context.word))].map((word) =>
++        this.keyword(word, range, keywordDocumentation[word]),
++      );
++    return this.componentParameterCompletions(offset, range, before);
++  }
++  /** Between scene items: owned by no item (body, initializer or value), after the body brace. */
++  private isSceneItemStart(scene: SceneDeclaration, previous: ScriptToken | undefined, at: number) {
++    if (!previous || previous.from < scene.from) return false;
++    if (scene.items.some((item) => item.from < at && at < item.to)) return false;
++    if (['{', '}', ';'].includes(previous.text) && previous.from > (scene.trigger?.to ?? scene.from)) return true;
++    return scene.items.some((item) => item.to === previous.to);
++  }
++  private modifierCompletions(offset: number, range: SourceRange, before: ScriptToken) {
++    let token: ScriptToken | undefined = before;
++    // Bounded backward scan over `with a(...), b` to its `with`.
++    for (let depth = 0, steps = 0; token && steps < 64; steps++, token = this.tokenBefore(token)) {
++      if (token.text === ')') depth++;
++      else if (token.text === '(') depth--;
++      else if (depth === 0 && token.text === 'with') break;
++      else if (depth === 0 && token.text !== ',' && token.kind !== 'ident') return;
++      if (depth < 0) return;
++    }
++    if (token?.text !== 'with' || (before !== token && before.text !== ',')) return;
++    const withToken = token;
++    const item = this.declarationsOf('scene')
++      .flatMap((scene) => scene.items)
++      .find(
++        (entry): entry is StateDeclaration | LoadDeclaration =>
++          (entry.kind === 'state' || entry.kind === 'load') && entry.from < withToken.from && withToken.from <= entry.to,
++      );
++    if (!item) return;
++    const used = new Set(item.modifiers.filter((entry) => !contains(entry, offset)).map((entry) => entry.name));
++    return sceneModifiers[item.kind]
++      .filter((name) => !used.has(name))
++      .map((name) =>
++        this.keyword(name, range, contextualDocumentation[name], name === 'persist' ? name : `${name}(\${1:1.seconds})`),
++      );
++  }
++  /** Trigger descriptors in scope: callables marked as triggers, or namespaces containing them. */
++  private triggerCompletions(offset: number, range: SourceRange): ScriptCompletion[] {
++    // Cycle protection is per root alias, so aliases of one namespace are all offered.
++    let visited = new Set<ModuleSymbol>();
++    const isTrigger = (symbol: ModuleSymbol): boolean => {
++      const resolved = this.graph?.resolve(symbol) ?? symbol;
++      if (visited.has(resolved)) return false;
++      visited.add(resolved);
++      if (resolved.signatures?.some((item) => item.trigger || item.output.name === 'EventSource')) return true;
++      return this.exportsOfSymbol(resolved).some(([, item]) => isTrigger(item));
++    };
++    const result: ScriptCompletion[] = [];
++    for (const [name, binding] of this.scopeAt(offset)?.bindings ?? []) {
++      const symbol = binding.type.moduleExport ? this.graph?.symbol(binding.type.moduleExport) : undefined;
++      visited = new Set();
++      if (symbol && isTrigger(symbol)) result.push(this.exportCompletion(name, symbol, range));
++      else if (binding.type.name === 'EventSource') result.push(this.valueCompletion(name, 'variable', binding.type, range));
++    }
++    return this.unique(result);
++  }
++  /** The `)` matching an opening parenthesis within one token stream. */
++  private matchingClose(tokens: readonly ScriptToken[], open: ScriptToken) {
++    let depth = 0;
++    return tokens.find((token) => {
++      if (token.from < open.from) return false;
++      if (token.text === '(') depth++;
++      if (token.text === ')') depth--;
++      return depth === 0;
++    });
++  }
++  private componentParameterCompletions(offset: number, range: SourceRange, before: ScriptToken) {
++    const component = this.declarationsOf('component').find((item) => contains(item, offset));
++    if (!component) return;
++    const open = this.parsed.tokens.find((token) => token.from > component.from && token.text === '(');
++    if (!open || offset < open.to) return;
++    const close = this.matchingClose(this.parsed.tokens, open);
++    if (close && offset > close.from) return;
++    if (before.text === 'bind' || before.text === 'on') return [];
++    if (before !== open && before.text !== ',') return;
++    return (['bind', 'on'] as const).map((word) => this.keyword(word, range, contextualDocumentation[word]));
++  }
++  /** The `activation(…)` argument list under the cursor, and whether it is at a value position. */
++  private activationAt(offset: number) {
++    for (const automation of this.declarationsOf('automation')) {
++      const range = automation.activationRange;
++      if (!range || !contains(range, offset)) continue;
++      const open = this.parsed.tokens.find((token) => token.from >= range.from && token.text === '(');
++      const close = this.parsed.tokens.find((token) => token.to === range.to && token.text === ')');
++      if (!open || offset < open.to || (close && offset > close.from)) return;
++      const argument = automation.activation?.find((item) => item.name && contains(item, offset));
++      const value = !!argument && offset > argument.from + argument.name!.length;
++      return { open, close, value };
++    }
++  }
++  /** Values `staticArguments` accepts: literals, pure or trigger constructors, types and declarations. */
++  private activationValueCompletions(offset: number, range: SourceRange): ScriptCompletion[] {
++    const result = Object.entries(constants).map(([name, value]) => this.valueCompletion(name, 'constant', value, range));
++    for (const [name] of this.scopeAt(offset)?.bindings ?? []) {
++      const symbol = this.symbolOf({ kind: 'variable', name, from: offset, to: offset });
++      const resolved = symbol && (this.graph?.resolve(symbol) ?? symbol);
++      if (resolved && this.isStaticSymbol(resolved)) result.push(this.exportCompletion(name, resolved, range));
++    }
++    return this.unique(result);
++  }
++  private isStaticSymbol(symbol: ModuleSymbol): boolean {
++    if (isSourceModuleSymbol(symbol)) return !!symbol.declaration || !!symbol.namespace;
++    if (symbol.kind === 'callable') return !!symbol.contract?.effects.every((effect) => effect === 'pure');
++    if (symbol.kind === 'value') return symbol.value !== undefined || symbol.context === 'caller';
++    return symbol.kind === 'type' || symbol.kind === 'namespace';
++  }
++  private activationSignatureAt(offset: number): ScriptSignatureHelp | undefined {
++    const activation = this.activationAt(offset);
++    if (!activation) return;
++    return {
++      range: { from: activation.open.from, to: activation.close?.to ?? activation.open.to },
++      signatures: [
++        {
++          label: 'activation(name: value, ...)',
++          documentation: activationDocumentation,
++          parameters: [{ label: 'name: value', documentation: 'A host-defined option name with a static value.' }],
++        },
++      ],
++      activeSignature: 0,
++      activeParameter: 0,
++    };
++  }
++  /** Signature help for `debounce(…)`, `cache(…)` and `on every(…)`, which are not call expressions. */
++  private contextualSignatureAt(offset: number): ScriptSignatureHelp | undefined {
++    const calls: { name: string; from: number; to: number }[] = [];
++    for (const scene of this.declarationsOf('scene'))
++      for (const item of scene.items) {
++        if (item.kind === 'load')
++          for (const modifier of item.modifiers) calls.push({ name: modifier.name, from: modifier.from, to: modifier.to });
++        if (item.kind === 'hook' && item.phase === 'every') calls.push({ name: 'every', from: item.from, to: item.body.from });
++      }
++    for (const call of calls) {
++      const signature = contextualSignatures[call.name];
++      const open = this.parsed.tokens.find((token) => token.from >= call.from && token.to <= call.to && token.text === '(');
++      if (!signature || !open || offset < open.to || offset > call.to) continue;
++      const close = this.matchingClose(this.parsed.tokens, open);
++      if (close && offset > close.from) continue;
++      return {
++        range: { from: open.from, to: close?.to ?? call.to },
++        signatures: [
++          {
++            label: signatureLabel(signature),
++            documentation: signature.description,
++            parameters: signature.parameters.map((parameter) => ({ label: parameterLabel(parameter) })),
++          },
++        ],
++        activeSignature: 0,
++        activeParameter: 0,
++      };
++    }
++  }
+   private offset(value: number) {
+     return Math.max(0, Math.min(this.source.length, Math.trunc(value)));
+   }
+@@ -558,11 +958,17 @@
+     const tagName = node.tag;
+     if (!tagName) return;
+     const between = this.source.slice(node.tagRange.to, offset);
+-    const attribute = node.attributes.find((attribute) => contains(attribute.value, offset));
++    // A bare or partial name parses as a shorthand attribute whose value is its own name.
++    const attribute = node.attributes.find(
++      (attribute) => contains(attribute.value, offset) && attribute.value.from > attribute.nameRange.from,
++    );
      if (attribute && offset > attribute.value.from) return;
-     if (!/\s(?:[A-Za-z_][\w:]*)?$/.test(between) || between.includes('>')) return;
+-    if (!/\s(?:[A-Za-z_][\w:]*)?$/.test(between) || between.includes('>')) return;
++    // The typed name prefix, including a directive and any space after its colon (`bind: `).
++    const typed = /\s((?:(?:bind|on):\s*)?(?:[A-Za-z_][\w:]*)?)$/.exec(between);
++    if (!typed || this.pastTagHeader(node, offset)) return;
      const definition = sceneCatalogue[this.tagTarget(node) ?? ''];
 -    const composite = this.parsed.program.declarations.find(
 +    const tagSymbol = node.resolvedTag ? this.graph?.symbol(node.resolvedTag) : undefined;
@@ -158,7 +783,95 @@
        (declaration) => declaration.kind === 'component' && declaration.name === tagName,
      );
      const fields: [string, ScriptType][] = [['key', type('Union', type('Text'), type('Number'))]];
-@@ -702,8 +701,9 @@
+@@ -593,29 +999,56 @@
+           parameter.type,
+         ]),
+       );
+-    const partial = /[A-Za-z_][\w:]*$/.exec(between)?.[0] ?? '';
+-    const replacement = { from: offset - partial.length, to: range.to };
++    const partial = typed[1]!;
++    // Renaming an attribute that already has a value replaces only its name and keeps `=value`.
++    const keyOf = (item: { kind: string; name: string }) =>
++      item.kind === 'prop' ? item.name : `${item.kind}:${item.name}`;
++    // Rename an attribute that has a value when the caret is in its name word, or in its directive
++    // prefix and the parsed role/name is real metadata (`b|ind: value`, `bind: |value`). An invalid
++    // parse there (`bind: |commit`) is recovery reading the next attribute: insert instead.
++    const existing = node.attributes.find((item) => {
++      if (item.value.from <= item.nameRange.from) return false;
++      const word = item.nameRange.to - item.name.length;
++      if (word < offset && offset <= item.nameRange.to) return true;
++      return item.nameRange.from < offset && offset <= word && fields.some(([name]) => name === keyOf(item));
++    });
++    const replacement = existing
++      ? { from: existing.nameRange.from, to: existing.nameRange.to }
++      : { from: offset - partial.length, to: /\w$/.test(partial) ? Math.max(offset, range.to) : offset };
++    const directive = /^(bind|on):/.exec(partial)?.[0];
++    // A new attribute inserted against the next one keeps a space between them.
++    const separator = !existing && /[^\s/>]/.test(this.source[replacement.to] ?? '') ? ' ' : '';
+     return fields
++      .filter(([name]) => !directive || name.startsWith(directive))
++      // Attributes outside the edited span, before or after the caret, are already supplied.
+       .filter(
+         ([name]) =>
+           !node.attributes.some(
+             (attribute) =>
+-              attribute.to < replacement.from &&
+-              (attribute.kind === 'prop'
+-                ? attribute.name
+-                : `${attribute.kind}:${attribute.name}`) === name,
++              (attribute.to <= replacement.from || attribute.from >= replacement.to) &&
++              keyOf(attribute) === name,
+           ),
+       )
+       .map(([label, value]) => ({
+         label,
+         kind: 'field',
+         detail: `${label}: ${typeText(value)}`,
+-        insertText: `${label}={\${1}}`,
+-        insertTextFormat: 'snippet',
++        insertText: existing ? label : `${label}={\${1}}${separator}`,
++        insertTextFormat: existing ? 'plain' : 'snippet',
+         range: replacement,
+         sortText: `0:${label}`,
+       }));
+   }
++  /** The header ends at the first `>` or `/>` token outside every attribute value span. */
++  private pastTagHeader(node: Extract<Expression, { kind: 'element' }>, offset: number) {
++    const end = this.tokensOf(node.tagRange).find(
++      (token) =>
++        token.from >= node.tagRange.to &&
++        (token.text === '>' || token.text === '/>') &&
++        !node.attributes.some((item) => item.value.from <= token.from && token.from < item.value.to),
++    );
++    return !!end && offset > end.from;
++  }
+   /** `<` opens markup only where an operand is expected, mirroring the engine lexer. */
+   private tagPosition(at: number) {
+     const before = this.source.slice(0, at).trimEnd();
+@@ -682,8 +1115,11 @@
+       return any;
+     }
+   }
+-  private inComment(offset: number) {
+-    return this.parsed.comments.some((range) => range.from < offset && offset <= range.to);
++  /** Hover reads the character under the pointer; completion may sit at a comment's start. */
++  private inComment(offset: number, pointer = false) {
++    return [...this.parsed.comments, ...this.parsed.embeddedComments].some((range) =>
++      pointer ? range.from <= offset && offset < range.to : range.from < offset && offset <= range.to,
++    );
+   }
+   private tokenAt(offset: number) {
+     return (
+@@ -694,6 +1130,8 @@
+   private wordRange(offset: number): SourceRange {
+     const token = this.tokenAt(offset);
+     if (token?.kind === 'ident') return { from: token.from, to: token.to };
++    const embedded = token ? this.interpolationAt(token, offset)?.token : undefined;
++    if (embedded) return { from: embedded.from, to: embedded.to };
+     return { from: offset, to: offset };
+   }
+   private expressionAt(offset: number) {
+@@ -702,8 +1140,9 @@
        .sort((a, b) => width(a.node) - width(b.node))[0];
    }
    private scopeAt(offset: number): ScopeFact | undefined {
@@ -169,7 +882,44 @@
        .sort((a, b) => width(a) - width(b))[0];
    }
    private declarationName(range: SourceRange, name: string) {
-@@ -761,21 +761,20 @@
+@@ -713,7 +1152,7 @@
+   }
+ 
+   private memberAt(offset: number): { type: ScriptType; object?: Expression } | undefined {
+-    const candidates = this.expressions
++    const candidates = this.queryExpressions
+       .filter((fact) => {
+         if (fact.node.kind === 'variable')
+           return fact.node.name === '.' && contains(fact.node, offset);
+@@ -740,17 +1179,25 @@
+       receiver = bound;
+     return { type: this.resolve(receiver), object };
+   }
+-  private memberCompletions(member: { type: ScriptType; object?: Expression }, range: SourceRange) {
++  /** Static positions (activation values) keep only members `staticArguments` accepts. */
++  private memberCompletions(
++    member: { type: ScriptType; object?: Expression },
++    range: SourceRange,
++    staticOnly = false,
++  ) {
+     const exports = this.exportsOf(member.type, member.object);
+     if (exports)
+       return this.unique(
+-        exports.map(([name, symbol]) => this.exportCompletion(name, symbol, range)),
++        exports
++          .filter(([, symbol]) => !staticOnly || this.isStaticSymbol(this.graph?.resolve(symbol) ?? symbol))
++          .map(([name, symbol]) => this.exportCompletion(name, symbol, range)),
+       );
+     const receiver = member.type;
+     const fields = memberFields(receiver);
+     const result = Object.entries(fields).map(([name, value]) =>
+       this.valueCompletion(name, 'field', this.resolve(value), range),
+     );
++    if (staticOnly) return this.unique(result);
+     result.push(
+       ...this.callableCompletions(
+         methodSignatures(receiver).filter((entry) => !fields[entry.name]),
+@@ -761,22 +1208,21 @@
      return this.unique(result);
    }
  
@@ -195,15 +945,25 @@
 +    const locals = new Map([...scope?.bindings ?? []].map(([name, binding]) => [name, binding.type.moduleExport ? this.graph?.symbol(binding.type.moduleExport) : undefined]));
 +    const path = node.path ?? this.sources?.entry ?? 'main.ana';
 +    return this.graph.expression(node, this.graph.scopeAt({ ...node, path }), locals);
-+  }
+   }
 +  private callSymbol(node: Extract<Expression, { kind: 'call' }>): ModuleSymbol | undefined {
 +    if (node.moduleExport) return this.graph?.symbol(node.moduleExport);
 +    const callee = node.callee ?? { kind: 'variable' as const, name: node.name, from: node.from, to: node.from + node.name.length, path: node.path };
 +    return this.symbolOf(callee);
-   }
++  }
    /** Exports of a module-valued receiver, or undefined for ordinary values. */
    private exportsOf(value: ScriptType, node?: Expression): [string, ModuleSymbol][] | undefined {
-@@ -860,7 +859,7 @@
+     let symbol = node ? this.symbolOf(node) : undefined;
+@@ -841,6 +1287,8 @@
+         identity,
+       ];
+     }
++    if (resolved.kind === 'type' && !isSourceModuleSymbol(resolved) && resolved.type?.fields)
++      return [code(this.describeType(name, resolved.type, typeSource)), identity];
+     return [code(`${name}: ${typeText(this.symbolType(resolved))}`), identity];
+   }
+   private exportsOfSymbol(symbol: ModuleSymbol): [string, ModuleSymbol][] {
+@@ -860,7 +1308,7 @@
          key: { kind: 'literal', value: key, format: 'text', ...node.tagRange },
          ...node.tagRange,
        };
@@ -212,7 +972,7 @@
      if (!symbol || isSourceModuleSymbol(symbol) || symbol.kind !== 'tag') return;
      return symbol.target;
    }
-@@ -921,6 +920,7 @@
+@@ -921,6 +1369,7 @@
        .filter(
          (step): step is Extract<Step, { kind: 'bind' }> =>
            step.kind === 'bind' &&
@@ -220,7 +980,7 @@
            !!step.bindings &&
            step.from <= offset &&
            offset <= step.value.from,
-@@ -1013,13 +1013,16 @@
+@@ -1013,13 +1462,16 @@
      });
    }
    private typeCompletions(range: SourceRange, descriptorsOnly = false): ScriptCompletion[] {
@@ -244,7 +1004,60 @@
      return names.map((name): ScriptCompletion => ({
        label: name,
        kind: 'type',
-@@ -1121,7 +1124,7 @@
+@@ -1030,12 +1482,12 @@
+       sortText: `3:${name}`,
+     }));
+   }
+-  private describeType(name: string, value: ScriptType) {
++  private describeType(name: string, value: ScriptType, render = typeText) {
+     if (value.fields)
+       return `type ${name} { ${Object.entries(value.fields)
+-        .map(([key, field]) => `${key}: ${typeText(field)}`)
++        .map(([key, field]) => `${key}: ${render(field)}`)
+         .join(', ')} }`;
+-    if (value.name !== name) return `type ${name} = ${typeText(value)}`;
++    if (value.name !== name) return `type ${name} = ${render(value)}`;
+     return name;
+   }
+   private literalCompletions(value: ScriptType, range: SourceRange): ScriptCompletion[] {
+@@ -1076,11 +1528,12 @@
+ 
+   private callNameToken(node: Extract<Expression, { kind: 'call' }>) {
+     const key = node.callee?.kind === 'member' ? node.callee.key : node.callee;
++    const tokens = this.tokensOf(node);
+     if (key?.kind === 'variable' || key?.kind === 'literal')
+-      return this.parsed.tokens.find((token) => token.kind === 'ident' && token.from === key.from);
++      return tokens.find((token) => token.kind === 'ident' && token.from === key.from);
+     const from = node.method ? (node.args[0]?.to ?? node.from) : node.from;
+     const name = node.name.split('.').at(-1);
+-    return this.parsed.tokens.find(
++    return tokens.find(
+       (token) => token.from >= from && token.to <= node.to && token.text === name,
+     );
+   }
+@@ -1093,17 +1546,18 @@
+       const node = fact.node;
+       const name = this.callNameToken(node);
+       if (!name) continue;
+-      const open = this.parsed.tokens.find(
++      const tokens = this.tokensOf(node);
++      const open = tokens.find(
+         (token) => token.from >= name.to && token.to <= node.to && token.text === '(',
+       );
+       if (!open || offset < open.to) continue;
+-      const last = this.parsed.tokens.find((token) => token.to === node.to && token.text === ')');
++      const last = tokens.find((token) => token.to === node.to && token.text === ')');
+       if (last && offset > last.from) continue;
+       const signatures = this.callSignatures(fact, node);
+       const args = node.args.slice(Number(!!node.method));
+       let argumentIndex = 0;
+       let depth = 0;
+-      for (const token of this.parsed.tokens) {
++      for (const token of tokens) {
+         if (token.from < open.to || token.from >= offset) continue;
+         if (['(', '[', '{'].includes(token.text)) depth++;
+         else if ([')', ']', '}'].includes(token.text)) depth--;
+@@ -1121,10 +1575,10 @@
    }
    /** Resolved callees keep canonical parameter names; Action-typed fallbacks are a last resort. */
    private callSignatures(fact: ExpressionFact, node: Extract<Expression, { kind: 'call' }>) {
@@ -252,8 +1065,25 @@
 +    const symbol = this.callSymbol(node);
      const resolved = symbol && this.graph ? this.graph.resolve(symbol) : symbol;
      if (resolved?.signatures?.length) return this.signaturesOf(node.name, resolved);
-     return fact.signatures ?? this.functions.filter((entry) => entry.name === node.name);
-@@ -1175,7 +1178,7 @@
+-    return fact.signatures ?? this.functions.filter((entry) => entry.name === node.name);
++    return this.publicSignatures(node, fact.signatures ?? this.functions.filter((entry) => entry.name === node.name));
+   }
+   private canNameArgument(call: CallContext, offset: number) {
+     const argument = call.argument;
+@@ -1159,9 +1613,11 @@
+     const before = this.parsed.tokens
+       .filter((token) => token.to <= word.from && token.kind !== 'eof')
+       .at(-1);
+-    const contextual = this.parsed.keywordContexts.filter(
++    const contextual = this.completionMetadata(offset, 'keywordContexts').filter(
+       (context) => offset > context.from && offset <= context.to,
+     );
++    if (before?.text === 'for' && this.tokenBefore(before)?.text === 'wait') return ['all', 'any'];
++    if (before?.text === 'wait' && !scope?.scene) return ['until'];
+     if (contextual.length) return [...new Set(contextual.map((context) => context.word))];
+     const childWait = this.expressions.some(
+       ({ node }) =>
+@@ -1175,7 +1631,7 @@
        return scope?.scene ? ['persist', 'debounce', 'cache'] : ['activation'];
      if (inCall) return ['if', 'not'];
      const step = this.facts.statements
@@ -262,9 +1092,31 @@
        .sort((a, b) => width(a) - width(b))[0];
      const inValue =
        step &&
+@@ -1211,10 +1667,7 @@
+     const nested = this.parsed.program.declarations.some(
+       (declaration) => 'body' in declaration && contains(declaration.body, offset),
+     );
+-    if (
+-      scene?.kind === 'scene' &&
+-      !scene.items.some((item) => 'body' in item && contains(item.body, offset))
+-    )
++    if (scene?.kind === 'scene' && !scene.items.some((item) => item.from < offset && offset < item.to))
+       return ['state', 'load', 'action', 'on', 'view', 'type'];
+     if (!nested && !scene)
+       result.push('type', 'action', 'automation', 'scene', 'component', 'module', 'export');
 --- a/packages/language/src/snapshot/ananascript/analyzer.ts
 +++ b/packages/language/src/snapshot/ananascript/analyzer.ts
-@@ -54,6 +54,8 @@
+@@ -1,6 +1,7 @@
+-import { parseScriptResult } from './parser';
++import { locateSource, parseScriptResult } from './parser';
+ import { formulaAPIRequest, formulaJSONRequest } from '../formulas-api';
+-import { extractTriggers, staticValue } from './authoring';
++import { FormulaError } from '../formulas-types';
++import { adoptModuleGraph, extractTriggers, staticArguments, staticValue } from './authoring';
+ import { catalogueMap, hostTypes, type } from './catalogue';
+ import { blockExpressions, expressionChildren, resolveType, thingTypes } from './ast';
+ import { memberFields, methodSignatures, type CallableSignature } from './signatures';
+@@ -54,6 +55,8 @@
  const text = type('Text');
  const empty = type('Empty');
  interface Binding {
@@ -273,7 +1125,72 @@
    type: ScriptType;
    mutable: boolean;
    kind?: 'variable' | 'parameter';
-@@ -420,7 +422,7 @@
+@@ -66,6 +69,7 @@
+   execution: 'script' | 'scene' | 'helper';
+   bindings: Map<string, Binding>;
+   item?: ScriptType;
++  callback?: Expression;
+   inLoop: boolean;
+   action?: string;
+   output?: ScriptType;
+@@ -79,6 +83,8 @@
+ const pure = new Set(['pure']);
+ 
+ export interface ScopeFact extends SourceRange {
++  /** Scope observed while inferring an opt-in editor recovery expression. */
++  recovered?: boolean;
+   bindings: ReadonlyMap<string, Binding>;
+   item?: ScriptType;
+   inLoop: boolean;
+@@ -92,6 +98,10 @@
+   scope: ScopeFact;
+   type: ScriptType;
+   expected?: ScriptType;
++  /** This variable/member is part of a writable place; computed index expressions are reads. */
++  write?: boolean;
++  /** Query-only fact for a recovered interpolation, never an executable source reference. */
++  recovered?: boolean;
+   signatures?: CallableSignature[];
+ }
+ export interface SemanticFacts {
+@@ -111,10 +121,14 @@
+   accepts: (actual: ScriptType, expected: ScriptType) => boolean;
+ }
+ 
+-/** Uses the same semantic walk as compilation; observations and richer authoring types are opt-in. */
++/**
++ * Uses the compiler's semantic walk. Optional parser recovery expressions add query-only facts;
++ * they do not enter the program, diagnostics, declarations, or write identities.
++ */
+ export function analyzeScriptForAuthoring(
+   program: ScriptProgram,
+   options: AnalysisOptions = {},
++  recoveredExpressions: readonly Expression[] = [],
+ ): SemanticFacts {
+   const facts: SemanticFacts = {
+     expressions: new Map(),
+@@ -125,7 +139,9 @@
+     statements: [],
+     accepts: () => false,
+   };
+-  new Analyzer(program, [], options, facts).analyze();
++  const analyzer = new Analyzer(program, [], options, facts, recoveredExpressions);
++  analyzer.analyze();
++  analyzer.analyzeRecovery();
+   return facts;
+ }
+ 
+@@ -208,6 +224,9 @@
+     Set<Record<string, ScriptType>>
+   >();
+   private readonly apiRequests = new Map<string, import('../formulas-api').FormulaAPIRequest>();
++  private readonly recoveryExpressions: Set<Expression>;
++  private readonly recoveryQueries: (() => void)[] = [];
++  private recovering = false;
+ 
+   private summary(roots: readonly (Expression | Block)[], includeHandlers = true): EffectSummary {
+     const actions = new Map([...this.actions].map(([name, value]) => [name, value.declaration]));
+@@ -420,7 +439,7 @@
          const definitions = thingTypes({ ...this.program, declarations: [item] });
          for (const [name, value] of definitions) this.types.set(name, value);
          const symbol = this.graph.declarationSymbols.get(item)!;
@@ -282,7 +1199,7 @@
        }
        if (item.kind === 'action')
          this.actions.set(item.name, {
-@@ -478,6 +480,7 @@
+@@ -478,6 +497,7 @@
          this.checkSceneEffects([parameter.default], scope);
        }
        scope.bindings.set(parameter.name, {
@@ -290,7 +1207,7 @@
          type: value,
          mutable: false,
          storage: 'parameter',
-@@ -531,7 +534,7 @@
+@@ -531,7 +551,7 @@
          summaryRoots.push(item.initial);
        }
        this.checkModifiers(item.modifiers, ['persist'], scope);
@@ -299,7 +1216,7 @@
        this.facts?.declarations.push({
          name: item.name,
          type: value,
-@@ -551,6 +554,7 @@
+@@ -551,6 +571,7 @@
          if (item.type) this.noteDeclaredType(item.type);
          const value = item.type ? this.resolve(item.type) : anyType;
          scope.bindings.set(item.name, {
@@ -307,7 +1224,7 @@
            type: type('Load', value),
            mutable: false,
            storage: 'load',
-@@ -584,6 +588,7 @@
+@@ -584,6 +605,7 @@
          const summary = this.checkSceneEffects([item.value], local);
          this.checkModifiers(item.modifiers, ['debounce', 'cache'], scope);
          scope.bindings.set(item.name, {
@@ -315,7 +1232,7 @@
            type: type('Load', value),
            mutable: false,
            storage: 'load',
-@@ -617,6 +622,7 @@
+@@ -617,6 +639,7 @@
          );
          summaryRoots.push({ kind: 'variable', name: item.name, from: item.from, to: item.to });
          scope.bindings.set(item.name, {
@@ -323,7 +1240,7 @@
            type: this.actionType(item.name),
            mutable: false,
            storage: 'handler',
-@@ -734,6 +740,7 @@
+@@ -734,6 +757,7 @@
          );
        if (parameter.default) this.expression(parameter.default, value, scope);
        scope.bindings.set(parameter.name, {
@@ -331,7 +1248,146 @@
          type: value,
          mutable: false,
          kind: 'parameter',
-@@ -1439,7 +1446,7 @@
+@@ -846,10 +870,33 @@
+       );
+     return actual;
+   }
+-  private placeType(node: Expression, scope: Scope, binding = true): ScriptType {
+-    if (node.kind === 'variable')
+-      return scope.bindings.get(node.name)?.type ?? this.infer(node, undefined, scope);
+-    if (node.kind !== 'member' || node.optional) return this.infer(node, undefined, scope);
++  private placeType(node: Expression, scope: Scope, binding = true, unknownReported = false): ScriptType {
++    if (node.kind !== 'variable' && (node.kind !== 'member' || node.optional))
++      return this.infer(node, undefined, scope);
++    const value = this.placeValue(node, scope, binding, unknownReported);
++    if (this.facts)
++      this.facts.expressions.set(node, {
++        ...this.facts.expressions.get(node),
++        node,
++        scope: this.snapshot(node, scope),
++        type: this.resolve(value),
++        ...(this.recovering ? { recovered: true } : { write: true }),
++      });
++    return value;
++  }
++
++  private placeValue(
++    node: Extract<Expression, { kind: 'variable' | 'member' }>,
++    scope: Scope,
++    binding: boolean,
++    unknownReported: boolean,
++  ): ScriptType {
++    if (node.kind === 'variable') {
++      const value = scope.bindings.get(node.name)?.type;
++      if (value) return value;
++      if (unknownReported) return type('Unknown');
++      return this.infer(node, undefined, scope);
++    }
+     const receiver = this.resolve(this.placeType(node.object, scope, binding));
+     if (receiver.name === 'List') {
+       this.expression(node.key, numberType, scope);
+@@ -860,6 +907,7 @@
+       return this.resolve(receiver.args?.[0] ?? anyType);
+     }
+     if (node.key.kind !== 'literal' || typeof node.key.value !== 'string') {
++      this.infer(node.key, undefined, scope);
+       this.report('binding_place', 'Use a declared record field or a Number list index.', node.key);
+       return anyType;
+     }
+@@ -1185,9 +1233,12 @@
+     private readonly program: ScriptProgram,
+     diagnostics: Diagnostic[],
+     private readonly options: AnalysisOptions,
+-    private readonly facts?: SemanticFacts,
++    private facts?: SemanticFacts,
++    recoveredExpressions: readonly Expression[] = [],
+   ) {
++    this.recoveryExpressions = new Set(recoveredExpressions);
+     this.graph = new ScriptModuleGraph(program, { recover: !!facts });
++    adoptModuleGraph(this.graph);
+     this.currentModule = this.graph.entry;
+     this.diagnostics = [...diagnostics];
+     const sceneSource = [...this.graph.scopes.values()].some((module) =>
+@@ -1425,8 +1476,72 @@
+       apiRequests: [...this.apiRequests.values()],
+       type: result,
+     };
++  }
++
++  /** Run only after real analysis so unfinished string text cannot affect program diagnostics. */
++  analyzeRecovery() {
++    if (!this.facts || !this.recoveryQueries.length) return;
++    const facts = this.facts;
++    const queries: SemanticFacts = {
++      ...facts,
++      expressions: new Map(facts.expressions),
++      scopes: [],
++      declarations: [],
++      statements: [],
++    };
++    const actions = new Map(this.actions);
++    const locals = this.annotationLocals;
++    const diagnostics = this.graph.diagnostics.length;
++    this.facts = queries;
++    this.recovering = true;
++    try {
++      // Inferring a recovered outer expression can reveal another recovered string inside it.
++      for (let index = 0; index < this.recoveryQueries.length; index++) {
++        try {
++          this.recoveryQueries[index]!();
++        } catch {
++          // A missing operand must not discard facts already inferred for a valid prefix.
++        }
++      }
++    } finally {
++      this.facts = facts;
++      this.recovering = false;
++      this.annotationLocals = locals;
++      this.actions.clear();
++      for (const [name, action] of actions) this.actions.set(name, action);
++      this.graph.diagnostics.length = diagnostics;
++    }
++    for (const [node, fact] of queries.expressions)
++      if (fact.recovered) facts.expressions.set(node, fact);
++    facts.scopes.push(...queries.scopes.filter((scope) => scope.recovered));
+   }
+ 
++  private captureRecovery(node: Expression, scope: Scope) {
++    if (node.kind !== 'literal' || node.format !== 'text' || !this.recoveryExpressions.size) return;
++    const path = node.path ?? scope.module.path;
++    const contained = [...this.recoveryExpressions].filter((expression) =>
++      (expression.path ?? this.graph.sources.entry) === path &&
++      expression.from >= node.from && expression.to <= node.to,
++    );
++    for (const expression of contained) {
++      const nested = contained.some((other) =>
++        other !== expression && other.from <= expression.from && other.to >= expression.to,
++      );
++      if (nested) continue;
++      this.recoveryExpressions.delete(expression);
++      const local = this.child(scope);
++      const locals = this.annotationLocals;
++      const actions = new Map(this.actions);
++      this.recoveryQueries.push(() => {
++        this.annotationLocals = locals;
++        this.actions.clear();
++        for (const [name, action] of actions) this.actions.set(name, action);
++        locateSource(expression, path);
++        this.infer(expression, undefined, local);
++      });
++    }
++  }
++
+   private checkAutomation(declaration: AutomationDeclaration, outer: Scope) {
+     const local = this.child({ ...outer, execution: 'script' });
+     const trigger = this.infer(declaration.trigger.source, undefined, local);
+@@ -1434,12 +1549,13 @@
+     if (this.facts)
+       for (const argument of declaration.activation ?? [])
+         this.infer(argument.value, undefined, local);
++    this.checkActivation(declaration, local);
+     local.bindings.set('event', { type: event, mutable: false });
+     for (const parameter of declaration.parameters) {
        this.noteDeclaredType(parameter.type);
        const value = this.resolve(parameter.type);
        if (parameter.default) this.expression(parameter.default, value, local);
@@ -340,7 +1396,41 @@
        this.facts?.declarations.push({
          name: parameter.name,
          type: value,
-@@ -1486,7 +1493,7 @@
+@@ -1465,6 +1581,33 @@
+       );
+   }
+ 
++  private checkActivation(declaration: AutomationDeclaration, scope: Scope) {
++    const args = declaration.activation ?? [];
++    try {
++      staticArguments(args, this.program, [], scope.module);
++    } catch (error) {
++      if (!(error instanceof FormulaError)) throw error;
++      const range = this.configurationArgument(args, scope, error.position) ?? declaration.activationRange ?? declaration;
++      this.report('activation', error.message, range);
++    }
++  }
++
++  private configurationArgument(args: Argument[], scope: Scope, position?: number): Argument | undefined {
++    if (position !== undefined) {
++      const argument = args.find((item) => item.from <= position && position <= item.to);
++      if (argument) return argument;
++    }
++    // Constructor errors can omit a position. Locate them with the same inert evaluator.
++    for (const argument of args) {
++      try {
++        staticValue(argument.value, this.program, undefined, scope.module);
++      } catch (error) {
++        if (!(error instanceof FormulaError)) throw error;
++        return argument;
++      }
++    }
++  }
++
+   private checkAction(
+     name: string,
+     body: Block,
+@@ -1486,7 +1629,7 @@
      for (const parameter of parameters) {
        this.noteDeclaredType(parameter.type);
        const value = this.resolve(parameter.type);
@@ -349,7 +1439,7 @@
        this.facts?.declarations.push({
          name: parameter.name,
          type: value,
-@@ -1567,7 +1574,7 @@
+@@ -1567,7 +1710,7 @@
              step.value.kind === 'variable' || step.value.kind === 'member'
                ? this.resolvedActions.get(step.value)
                : undefined;
@@ -358,7 +1448,40 @@
            const symbol = scope.module.bindings.get(binding.name);
            if (symbol?.initializer === step.value) {
              symbol.type = selected;
-@@ -1913,8 +1920,9 @@
+@@ -1615,10 +1758,9 @@
+             'Only handlers can assign scene state. Move this assignment into an action.',
+             step,
+           );
+-        const targetType =
+-          step.target.kind === 'variable'
+-            ? current?.type
+-            : this.placeType(step.target, scope, false);
++        const unknownReported = step.target.kind === 'variable' && !current;
++        const place = this.placeType(step.target, scope, false, unknownReported);
++        const targetType = unknownReported ? undefined : place;
+         const value = this.expression(step.value, targetType, scope);
+         if (
+           current?.storage === 'state' &&
+@@ -1713,14 +1855,18 @@
+     if (!this.facts) {
+       return this.inferValue(node, expected, scope);
+     }
++    const existing = this.facts.expressions.get(node);
++    if (this.recovering && existing && !existing.recovered) return existing.type;
+     const fact: ExpressionFact = {
+       node,
+       scope: this.snapshot(node, scope),
+       type: anyType,
+       expected,
++      ...(this.recovering ? { recovered: true } : {}),
+     };
+     this.facts.expressions.set(node, fact);
+     fact.type = this.resolve(this.inferValue(node, expected, scope));
++    this.captureRecovery(node, scope);
+     if (node.kind === 'call' && node.method && fact.signatures?.length === 1)
+       fact.signatures = fact.signatures.map((signature) => ({ ...signature, output: fact.type }));
+     return fact.type;
+@@ -1913,8 +2059,9 @@
          local.inLoop = true;
          const item =
            collection.name === 'List' ? this.unwrap(collection.args?.[0] ?? anyType) : anyType;
@@ -370,7 +1493,13 @@
          for (const [index, name] of node.names.entries()) {
            const value = index === 0 ? item : numberType;
            this.facts?.declarations.push({
-@@ -1940,6 +1948,7 @@
+@@ -1935,11 +2082,12 @@
+         return empty;
+       }
+       case 'try': {
+-        const bodyScope = this.facts ? this.child(scope) : scope;
++        const bodyScope = this.child(scope);
+         const body = this.block(node.body, expected, bodyScope);
          const local = this.child(scope);
          if (node.name)
            local.bindings.set(node.name, {
@@ -378,15 +1507,89 @@
              type: {
                name: 'Problem',
                fields: { code: text, message: text, step: text, details: type('Record') },
-@@ -2011,6 +2020,7 @@
-           if (this.facts && index > 0 && !parameter.type) parameterType = numberType;
-           if (this.facts) parameterType = this.resolve(parameterType);
+@@ -1961,10 +2109,13 @@
+         const local = this.child(scope);
+         return this.block(node.body, expected, local);
+       }
+-      case 'wait':
++      case 'wait': {
+         this.effects.add('suspend');
+-        this.infer(node.target, undefined, scope);
+-        if (node.limit) this.infer(node.limit, type('Duration'), scope);
++        let targetType: ScriptType | undefined;
++        if (node.style === 'duration') targetType = type('Duration');
++        if (node.style === 'until') targetType = type('DateTime');
++        const target = this.expression(node.target, targetType, scope);
++        if (node.limit) this.expression(node.limit, type('Duration'), scope);
+         if (
+           (node.style === 'job' || node.style === 'all' || node.style === 'any') &&
+           scope.execution === 'script'
+@@ -1981,7 +2132,6 @@
+             node,
+           );
+         if (scope.execution !== 'script' && node.style !== 'duration' && node.style !== 'until') {
+-          const target = this.infer(node.target, undefined, scope);
+           const job = node.style === 'job' ? target : target.args?.[0];
+           const variants = job?.name === 'Union' ? (job.args ?? []) : job ? [job] : [];
+           if (
+@@ -2000,17 +2150,22 @@
+           );
+           return node.style === 'all' ? type('List', value) : value;
+         }
++        if (node.style === 'duration' || node.style === 'until') return type('Unit');
+         return anyType;
++      }
+       case 'lambda': {
+         const local = this.child(scope);
+         local.output = undefined;
++        local.callback = undefined;
++        const item = scope.callback === node ? scope.item : undefined;
+         for (const [index, parameter] of node.parameters.entries()) {
+           if (parameter.type) this.noteDeclaredType(parameter.type);
+-          let parameterType =
+-            parameter.type ?? expected?.parameters?.[index] ?? scope.item ?? anyType;
+-          if (this.facts && index > 0 && !parameter.type) parameterType = numberType;
+-          if (this.facts) parameterType = this.resolve(parameterType);
++          const contextualType = item && index > 0 ? numberType : item;
++          const parameterType = this.resolve(
++            parameter.type ?? expected?.parameters?.[index] ?? contextualType ?? anyType,
++          );
            local.bindings.set(parameter.name, {
 +            origin: { ...parameter, path: node.path },
              type: parameterType,
              mutable: false,
              kind: 'parameter',
-@@ -2884,7 +2894,7 @@
+@@ -2177,7 +2332,17 @@
+ 
+   private member(node: Extract<Expression, { kind: 'member' }>, scope: Scope): ScriptType {
+     const object = this.infer(node.object, undefined, scope);
+-    this.optionalUse(object, node.object);
++    if (!node.optional) this.optionalUse(object, node.object);
++    const resolved = this.resolve(object);
++    if (node.optional && ['Empty', 'Null'].includes(resolved.name)) return empty;
++    const receiver = this.unwrap(resolved);
++    const value = this.memberValue(node, receiver);
++    if (node.optional && receiver !== resolved && value.name !== 'Optional')
++      return type('Optional', value);
++    return value;
++  }
++
++  private memberValue(node: Extract<Expression, { kind: 'member' }>, object: ScriptType): ScriptType {
+     const key =
+       node.key.kind === 'literal' && typeof node.key.value === 'string' ? node.key.value : '';
+     const symbol = object.moduleExport ? this.graph.symbol(object.moduleExport) : undefined;
+@@ -2325,8 +2490,10 @@
+         const item = this.unwrap(receiver.args?.[0] ?? anyType);
+         const local = this.child(scope);
+         local.item = item;
++        local.bindings.set('index', { type: numberType, mutable: false, kind: 'parameter' });
+         local.mapped = node.name === 'map';
+         const argument = node.args[1]?.value;
++        local.callback = argument;
+         let projected = item;
+         if (argument) {
+           let callbackExpected: ScriptType | undefined;
+@@ -2884,7 +3051,7 @@
          bindings.set(name, binding);
      for (const [name, symbol] of module.bindings) {
        const value = this.moduleType(symbol);
@@ -395,9 +1598,335 @@
      }
      return { bindings, inLoop: false, execution, module };
    }
+@@ -2900,6 +3067,7 @@
+       scene: scope.scene,
+       mode: scope.mode,
+       execution: scope.execution,
++      ...(this.recovering ? { recovered: true } : {}),
+     };
+   }
+   private observeScope(range: SourceRange, scope: Scope) {
+@@ -2958,6 +3126,7 @@
+     return type('Unknown');
+   }
+   private report(code: string, message: string, range: SourceRange, fix?: string) {
++    if (this.recovering) return;
+     const path = range.path ?? this.currentModule.path;
+     const source = this.graph.sources.files[path] ?? this.program.source;
+     const item = diagnostic(source, code, message, { ...range, path });
 --- a/packages/language/src/snapshot/ananascript/parser.ts
 +++ b/packages/language/src/snapshot/ananascript/parser.ts
-@@ -2266,7 +2266,7 @@
+@@ -49,6 +49,8 @@
+   from: number;
+   to: number;
+   value?: string;
++  /** This string or a nested string has an unclosed quote. Retained for editor recovery. */
++  unterminated?: boolean;
+   reference?: FormulaReference;
+ }
+ type Token = ScriptToken;
+@@ -57,6 +59,16 @@
+   word: string;
+ }
+ 
++export interface Interpolation extends SourceRange {
++  expression: Expression;
++  tokens: ScriptToken[];
++  comments: SourceRange[];
++  typeRanges: SourceRange[];
++  keywordContexts: KeywordContext[];
++  /** Editor recovery only; the compiler still treats an invalid interpolation as literal text. */
++  recovered?: boolean;
++}
++
+ /** Current grammar words. Retired spellings accepted only for diagnostics are excluded. */
+ export const scriptKeywords: readonly string[] = [
+   'type',
+@@ -154,6 +166,10 @@
+   return false;
+ }
+ 
++function expectsTimeOperand(token: Token | undefined): boolean {
++  return !canEnd(token) || (token?.kind === 'ident' && ['return', 'until'].includes(token.text));
++}
++
+ function continuesLine(token: Token | undefined): boolean {
+   if (!token) return false;
+   if (token.kind === 'symbol' && ['.', '?.', '??'].includes(token.text)) return true;
+@@ -189,9 +205,10 @@
+       index += 2;
+       while (index < source.length && !(source[index] === '*' && source[index + 1] === '/'))
+         index++;
++      const closed = index < source.length;
+       index = Math.min(source.length, index + 2);
+       comments?.push({ from: start, to: index });
+-      if (index === source.length)
++      if (!closed)
+         push({ kind: 'symbol', text: 'unclosed-comment', from: start, to: index });
+       continue;
+     }
+@@ -210,15 +227,9 @@
+       }
+     }
+     if (char === '"' || char === "'") {
+-      const scanned = scanString(source, index);
+-      push({
+-        kind: 'string',
+-        text: source.slice(index, scanned.to),
+-        value: scanned.raw,
+-        from: index,
+-        to: scanned.to,
+-      });
+-      index = scanned.to;
++      const token = stringToken(source, index);
++      push(token);
++      index = token.to;
+       continue;
+     }
+     if (char === '<' && /[A-Za-z_>]/.test(source[index + 1] ?? '')) {
+@@ -238,12 +249,12 @@
+       );
+     if (number) {
+       const spelling = number[0].replace(/_/g, '');
+-      const previous = [...raw].reverse().find((token) => token.text !== '\n');
++      const previous = raw.at(-1);
+       if (
+         /^\d{2}$/.test(spelling) &&
+         source[index + number[0].length] === ':' &&
+         /^\d{2}/.test(source.slice(index + number[0].length + 1, index + number[0].length + 3)) &&
+-        !canEnd(previous)
++        expectsTimeOperand(previous)
+       ) {
+         const text = source.slice(index, index + number[0].length + 3);
+         push({
+@@ -348,9 +359,9 @@
+         continue;
+       }
+       if (char === '"' || char === "'") {
+-        const string = scanString(source, index);
+-        emit('string', source.slice(index, string.to), index, string.to, string.raw);
+-        index = string.to;
++        const token = stringToken(source, index);
++        tokens.push(token);
++        index = token.to;
+         continue;
+       }
+       const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(index));
+@@ -413,26 +424,47 @@
+   return { tokens, to: index };
+ }
+ 
+-function scanString(source: string, start: number): { to: number; raw: string } {
++function stringToken(source: string, start: number): Token {
++  const scanned = scanString(source, start);
++  return {
++    kind: 'string',
++    text: source.slice(start, scanned.to),
++    value: scanned.raw,
++    from: start,
++    to: scanned.to,
++    ...(scanned.closed ? {} : { unterminated: true }),
++  };
++}
++
++function scanString(source: string, start: number): { to: number; raw: string; closed: boolean } {
+   let index = start + 1;
+   const quote = source[start];
+   let depth = 0;
++  let nestedClosed = true;
+   while (index < source.length) {
+     const char = source[index]!;
+     if (char === '\\') {
+-      index += 2;
++      const width = source[index + 1] === '\r' && source[index + 2] === '\n' ? 3 : 2;
++      index = Math.min(source.length, index + width);
+       continue;
+     }
+     if (char === quote && depth === 0)
+-      return { to: index + 1, raw: source.slice(start + 1, index) };
++      return { to: index + 1, raw: source.slice(start + 1, index), closed: nestedClosed };
+     if ((char === '"' || char === "'") && depth > 0) {
+-      index = scanString(source, index).to;
++      const nested = scanString(source, index);
++      nestedClosed &&= nested.closed;
++      index = nested.to;
+       continue;
+     }
+     if (depth > 0 && char === '/' && source[index + 1] === '/') {
+       while (index < source.length && source[index] !== '\n') index++;
+       continue;
+     }
++    if (depth > 0 && char === '/' && source[index + 1] === '*') {
++      const close = source.indexOf('*/', index + 2);
++      index = close < 0 ? source.length : close + 2;
++      continue;
++    }
+     if (char === '{') {
+       if (source[index + 1] === '{' && depth === 0) {
+         index += 2;
+@@ -451,10 +483,10 @@
+       index++;
+       continue;
+     }
+-    if (char === '\n' && depth === 0) break;
++    if ((char === '\n' || char === '\r') && depth === 0) break;
+     index++;
+   }
+-  return { to: index, raw: source.slice(start + 1, index) };
++  return { to: index, raw: source.slice(start + 1, index), closed: false };
+ }
+ 
+ function insertSemicolons(tokens: Token[]): Token[] {
+@@ -491,6 +523,7 @@
+ class Parser {
+   private index = 0;
+   private nodes = 0;
++  private hasMissingValue = false;
+   private moduleDepth = 0;
+   /** When set, `Name {` does not consume the brace that belongs to if/for/repeat/where. */
+   private blockStop = false;
+@@ -498,6 +531,9 @@
+   readonly typeRanges: SourceRange[] = [];
+   readonly keywordContexts: KeywordContext[] = [];
+   readonly triggerRanges: SourceRange[] = [];
++  readonly embeddedTokens: ScriptToken[] = [];
++  readonly embeddedComments: SourceRange[] = [];
++  readonly interpolations: Interpolation[] = [];
+ 
+   constructor(
+     private readonly source: string,
+@@ -618,9 +654,10 @@
+     this.skipSeparators();
+     let trigger: SceneDeclaration['trigger'];
+     if (this.acceptWord('on')) {
++      const from = this.previous.to;
+       const source = this.stoppedExpression();
+       trigger = { source, from: source.from, to: source.to };
+-      this.triggerRanges.push(trigger);
++      this.triggerRanges.push({ from, to: source.to });
+     }
+     this.expectSymbol('{', 'Start the scene with {.');
+     const items: SceneItem[] = [];
+@@ -886,9 +923,7 @@
+     let triggerSource: Expression;
+     if (this.recover && this.isSymbol('{'))
+       triggerSource = this.missing({ ...this.peek, to: this.peek.from });
+-    else if (this.recover && this.isIdent() && this.tokens[this.index + 1]?.text === '{')
+-      triggerSource = this.stoppedExpression();
+-    else triggerSource = this.expression();
++    else triggerSource = this.stoppedExpression();
+     if (this.recover && hasOn)
+       this.triggerRanges.push({ from: triggerStart, to: triggerSource.to });
+     let where: Expression | undefined;
+@@ -1260,7 +1295,9 @@
+     }
+     if (this.acceptWord('set'))
+       return { kind: 'is', value, negated, test: 'set', from: value.from, to: this.previous.to };
++    const from = this.peek.from;
+     const type = this.typeAtom();
++    this.typeRanges.push({ from, to: Math.max(from, this.previous.to) });
+     return { kind: 'is', value, negated, test: type, from: value.from, to: this.previous.to };
+   }
+ 
+@@ -1764,27 +1801,57 @@
+       if (raw[cursor] === '{') {
+         pushText();
+         const inner = matchingBrace(raw, cursor);
++        const end = Math.min(inner + 1, raw.length);
+         const from = base + cursor + 1;
+         const to = base + inner;
+-        const nested = new Parser(
+-          this.source,
+-          lex(this.source.slice(from, to)).map((item) => shift(item, from)),
+-          this.recover,
+-        );
++        const innerComments: SourceRange[] = [];
++        const tokens = lex(this.source.slice(from, to), innerComments).map((item) => shift(item, from));
++        const comments = innerComments.map((range) => ({ from: range.from + from, to: range.to + from }));
++        const nested = new Parser(this.source, tokens, this.recover);
+         let expression: Expression | undefined;
+         try {
+           if (!nested.diagnostics.length) expression = nested.expression();
++          while (nested.peek.kind === 'semi') nested.take();
++          if (!nested.eof)
++            nested.report('interpolation', 'Use one complete expression inside interpolation braces.', nested.peek);
++          if (nested.hasMissingValue)
++            nested.report('interpolation', 'Complete the expression inside interpolation braces.', nested.peek);
++          if (token.unterminated || inner === raw.length)
++            nested.report('interpolation', 'Close the interpolation and its containing text.', nested.peek);
+         } catch {
++          // Invalid embedded expressions keep the language's literal-brace fallback.
+           expression = undefined;
+         }
++        if (this.recover) this.embeddedComments.push(...comments, ...nested.embeddedComments);
++        if (expression && this.recover) {
++          const recovered = nested.diagnostics.length > 0;
++          const embedded = tokens.filter((item) => item.kind !== 'eof');
++          this.interpolations.push({
++            from,
++            to,
++            expression,
++            tokens: embedded,
++            comments,
++            typeRanges: nested.typeRanges,
++            keywordContexts: nested.keywordContexts,
++            ...(recovered ? { recovered } : {}),
++          });
++          for (const interpolation of nested.interpolations)
++            this.interpolations.push({ ...interpolation, ...(recovered ? { recovered } : {}) });
++          if (!recovered) {
++            this.embeddedTokens.push(...embedded, ...nested.embeddedTokens);
++            this.typeRanges.push(...nested.typeRanges);
++            this.keywordContexts.push(...nested.keywordContexts);
++          }
++        }
+         if (!expression || nested.diagnostics.length) {
+-          text += raw.slice(cursor, inner + 1);
+-          cursor = inner + 1;
++          text += raw.slice(cursor, end);
++          cursor = end;
+           continue;
+         }
+         parts.push(expression);
+         interpolated = true;
+-        cursor = inner + 1;
++        cursor = end;
+         continue;
+       }
+       text += raw[cursor];
+@@ -1925,6 +1992,14 @@
+       const value: ScriptType = {
+         name: 'Record',
+         fields: Object.fromEntries(fields.map((field) => [field.name, field.type])),
++        ...(this.recover
++          ? {
++              fieldRanges: Object.fromEntries(fields.map((field) => [field.name, {
++                from: field.from,
++                to: field.from + field.name.length,
++              }])),
++            }
++          : {}),
+       };
+       return this.acceptSymbol('?') ? { name: 'Optional', args: [value] } : value;
+     }
+@@ -2003,6 +2078,7 @@
+   }
+ 
+   private missing(token: Token): Expression {
++    this.hasMissingValue = true;
+     return { kind: 'literal', value: null, format: 'empty', from: token.from, to: token.to };
+   }
+ 
+@@ -2091,6 +2167,8 @@
+   private take(): Token {
+     const token = this.peek;
+     if (token.kind !== 'eof') this.index++;
++    if (token.kind === 'string' && token.unterminated)
++      this.report('string', 'Close this text with its matching quote. Use \\n for a newline.', token);
+     if (token.text === 'unclosed-comment')
+       this.report('comment', 'Close this comment with */.', token);
+     if (
+@@ -2266,7 +2344,7 @@
    }
  }
  
@@ -406,6 +1935,60 @@
    if (!value || typeof value !== 'object') return;
    const record = value as Record<string, unknown>;
    if (typeof record.from === 'number' && typeof record.to === 'number') record.path = path;
+@@ -2339,7 +2417,12 @@
+ 
+ /** Retain incomplete syntax for editor queries without rewriting source or compiler diagnostics. */
+ export function parseScriptForAuthoring(source: string): ParsedScript & {
++  /** Original lexer tokens. Embedded string tokens stay separate for lossless formatting. */
+   tokens: ScriptToken[];
++  embeddedTokens: ScriptToken[];
++  /** Interpolation comments for editor queries; excluded from the formatter comment stream. */
++  embeddedComments: SourceRange[];
++  interpolations: Interpolation[];
+   comments: SourceRange[];
+   typeRanges: SourceRange[];
+   keywordContexts: KeywordContext[];
+@@ -2350,6 +2433,9 @@
+     return {
+       ...parseScriptResult(source),
+       tokens: [],
++      embeddedTokens: [],
++      embeddedComments: [],
++      interpolations: [],
+       comments,
+       typeRanges: [],
+       keywordContexts: [],
+@@ -2362,6 +2448,9 @@
+       program: parser.parse(),
+       diagnostics: parser.diagnostics,
+       tokens,
++      embeddedTokens: parser.embeddedTokens,
++      embeddedComments: parser.embeddedComments,
++      interpolations: parser.interpolations,
+       comments,
+       typeRanges: parser.typeRanges,
+       keywordContexts: parser.keywordContexts,
+@@ -2373,6 +2462,9 @@
+       program: emptyProgram(source),
+       diagnostics: error instanceof ScriptError ? error.diagnostics : parser.diagnostics,
+       tokens,
++      embeddedTokens: parser.embeddedTokens,
++      embeddedComments: parser.embeddedComments,
++      interpolations: parser.interpolations,
+       comments,
+       typeRanges: parser.typeRanges,
+       keywordContexts: parser.keywordContexts,
+--- a/packages/language/src/snapshot/ananascript/types.ts
++++ b/packages/language/src/snapshot/ananascript/types.ts
+@@ -21,6 +21,8 @@
+   /** Action input types; args[0] remains the result type. */
+   parameters?: ScriptType[];
+   fields?: Record<string, ScriptType>;
++  /** Authored structural field names, retained for source navigation. */
++  fieldRanges?: Record<string, SourceRange>;
+   /** Literal union member, such as the choice `"Done"`. */
+   literal?: string | number | boolean;
+   /** Analyzer provenance for formula snapshots, never a permission grant. */
 --- a/packages/language/src/snapshot/ananascript/type-resolution.ts
 +++ b/packages/language/src/snapshot/ananascript/type-resolution.ts
 @@ -10,27 +10,37 @@
@@ -467,6 +2050,35 @@
          throw new ScriptError([
            diagnostic(
              source,
+--- a/packages/language/src/snapshot/ananascript/signatures.ts
++++ b/packages/language/src/snapshot/ananascript/signatures.ts
+@@ -100,7 +100,13 @@
+     const shared = variants
+       .flat()
+       .filter((entry) => variants.every((items) => items.some((item) => item.name === entry.name)));
+-    return [...new Map(shared.map((entry) => [JSON.stringify(entry), entry])).values()];
++    // Authoring-only source spans must not split otherwise identical variants.
++    // A ScriptType (string `name`) drops its fieldRanges; a `fields` entry so named is kept.
++    const key = (entry: CallableSignature) =>
++      JSON.stringify(entry, function (this: Record<string, unknown>, name, value) {
++        return name === 'fieldRanges' && typeof this.name === 'string' ? undefined : value;
++      });
++    return [...new Map(shared.map((entry) => [key(entry), entry])).values()];
+   }
+   const result: CallableSignature[] = [];
+   if (receiver.name === 'Load')
+@@ -160,6 +166,11 @@
+           name === 'trim' ? 'Remove surrounding whitespace.' : 'Convert text to lowercase.',
+         ),
+       );
++  if (receiver.name === 'Text') {
++    // Text.replace lowers to the raw regular-expression replacement contract, seeded with the receiver.
++    const replace = hostCatalogue.find((entry) => entry.name === 'replace');
++    if (replace) result.push({ ...replace, parameters: replace.parameters.slice(1) });
++  }
+   if (receiver.name === 'Number' || receiver.name === 'Money')
+     result.push(
+       signature('round', [], receiver, 'Round Money to two decimal places; keep Number unchanged.'),
 --- a/packages/language/src/snapshot/ananascript/formatter.ts
 +++ b/packages/language/src/snapshot/ananascript/formatter.ts
 @@ -12,7 +12,7 @@

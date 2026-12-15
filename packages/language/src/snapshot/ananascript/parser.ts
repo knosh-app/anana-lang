@@ -49,12 +49,24 @@ export interface ScriptToken {
   from: number;
   to: number;
   value?: string;
+  /** This string or a nested string has an unclosed quote. Retained for editor recovery. */
+  unterminated?: boolean;
   reference?: FormulaReference;
 }
 type Token = ScriptToken;
 
 export interface KeywordContext extends SourceRange {
   word: string;
+}
+
+export interface Interpolation extends SourceRange {
+  expression: Expression;
+  tokens: ScriptToken[];
+  comments: SourceRange[];
+  typeRanges: SourceRange[];
+  keywordContexts: KeywordContext[];
+  /** Editor recovery only; the compiler still treats an invalid interpolation as literal text. */
+  recovered?: boolean;
 }
 
 /** Current grammar words. Retired spellings accepted only for diagnostics are excluded. */
@@ -154,6 +166,10 @@ function canEnd(token: Token | undefined): boolean {
   return false;
 }
 
+function expectsTimeOperand(token: Token | undefined): boolean {
+  return !canEnd(token) || (token?.kind === 'ident' && ['return', 'until'].includes(token.text));
+}
+
 function continuesLine(token: Token | undefined): boolean {
   if (!token) return false;
   if (token.kind === 'symbol' && ['.', '?.', '??'].includes(token.text)) return true;
@@ -189,9 +205,10 @@ function lex(source: string, comments?: SourceRange[]): Token[] {
       index += 2;
       while (index < source.length && !(source[index] === '*' && source[index + 1] === '/'))
         index++;
+      const closed = index < source.length;
       index = Math.min(source.length, index + 2);
       comments?.push({ from: start, to: index });
-      if (index === source.length)
+      if (!closed)
         push({ kind: 'symbol', text: 'unclosed-comment', from: start, to: index });
       continue;
     }
@@ -210,15 +227,9 @@ function lex(source: string, comments?: SourceRange[]): Token[] {
       }
     }
     if (char === '"' || char === "'") {
-      const scanned = scanString(source, index);
-      push({
-        kind: 'string',
-        text: source.slice(index, scanned.to),
-        value: scanned.raw,
-        from: index,
-        to: scanned.to,
-      });
-      index = scanned.to;
+      const token = stringToken(source, index);
+      push(token);
+      index = token.to;
       continue;
     }
     if (char === '<' && /[A-Za-z_>]/.test(source[index + 1] ?? '')) {
@@ -238,12 +249,12 @@ function lex(source: string, comments?: SourceRange[]): Token[] {
       );
     if (number) {
       const spelling = number[0].replace(/_/g, '');
-      const previous = [...raw].reverse().find((token) => token.text !== '\n');
+      const previous = raw.at(-1);
       if (
         /^\d{2}$/.test(spelling) &&
         source[index + number[0].length] === ':' &&
         /^\d{2}/.test(source.slice(index + number[0].length + 1, index + number[0].length + 3)) &&
-        !canEnd(previous)
+        expectsTimeOperand(previous)
       ) {
         const text = source.slice(index, index + number[0].length + 3);
         push({
@@ -348,9 +359,9 @@ function scanMarkup(source: string, start: number, comments?: SourceRange[]) {
         continue;
       }
       if (char === '"' || char === "'") {
-        const string = scanString(source, index);
-        emit('string', source.slice(index, string.to), index, string.to, string.raw);
-        index = string.to;
+        const token = stringToken(source, index);
+        tokens.push(token);
+        index = token.to;
         continue;
       }
       const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(index));
@@ -413,24 +424,45 @@ function scanMarkup(source: string, start: number, comments?: SourceRange[]) {
   return { tokens, to: index };
 }
 
-function scanString(source: string, start: number): { to: number; raw: string } {
+function stringToken(source: string, start: number): Token {
+  const scanned = scanString(source, start);
+  return {
+    kind: 'string',
+    text: source.slice(start, scanned.to),
+    value: scanned.raw,
+    from: start,
+    to: scanned.to,
+    ...(scanned.closed ? {} : { unterminated: true }),
+  };
+}
+
+function scanString(source: string, start: number): { to: number; raw: string; closed: boolean } {
   let index = start + 1;
   const quote = source[start];
   let depth = 0;
+  let nestedClosed = true;
   while (index < source.length) {
     const char = source[index]!;
     if (char === '\\') {
-      index += 2;
+      const width = source[index + 1] === '\r' && source[index + 2] === '\n' ? 3 : 2;
+      index = Math.min(source.length, index + width);
       continue;
     }
     if (char === quote && depth === 0)
-      return { to: index + 1, raw: source.slice(start + 1, index) };
+      return { to: index + 1, raw: source.slice(start + 1, index), closed: nestedClosed };
     if ((char === '"' || char === "'") && depth > 0) {
-      index = scanString(source, index).to;
+      const nested = scanString(source, index);
+      nestedClosed &&= nested.closed;
+      index = nested.to;
       continue;
     }
     if (depth > 0 && char === '/' && source[index + 1] === '/') {
       while (index < source.length && source[index] !== '\n') index++;
+      continue;
+    }
+    if (depth > 0 && char === '/' && source[index + 1] === '*') {
+      const close = source.indexOf('*/', index + 2);
+      index = close < 0 ? source.length : close + 2;
       continue;
     }
     if (char === '{') {
@@ -451,10 +483,10 @@ function scanString(source: string, start: number): { to: number; raw: string } 
       index++;
       continue;
     }
-    if (char === '\n' && depth === 0) break;
+    if ((char === '\n' || char === '\r') && depth === 0) break;
     index++;
   }
-  return { to: index, raw: source.slice(start + 1, index) };
+  return { to: index, raw: source.slice(start + 1, index), closed: false };
 }
 
 function insertSemicolons(tokens: Token[]): Token[] {
@@ -491,6 +523,7 @@ class ParseFailure extends Error {}
 class Parser {
   private index = 0;
   private nodes = 0;
+  private hasMissingValue = false;
   private moduleDepth = 0;
   /** When set, `Name {` does not consume the brace that belongs to if/for/repeat/where. */
   private blockStop = false;
@@ -498,6 +531,9 @@ class Parser {
   readonly typeRanges: SourceRange[] = [];
   readonly keywordContexts: KeywordContext[] = [];
   readonly triggerRanges: SourceRange[] = [];
+  readonly embeddedTokens: ScriptToken[] = [];
+  readonly embeddedComments: SourceRange[] = [];
+  readonly interpolations: Interpolation[] = [];
 
   constructor(
     private readonly source: string,
@@ -618,9 +654,10 @@ class Parser {
     this.skipSeparators();
     let trigger: SceneDeclaration['trigger'];
     if (this.acceptWord('on')) {
+      const from = this.previous.to;
       const source = this.stoppedExpression();
       trigger = { source, from: source.from, to: source.to };
-      this.triggerRanges.push(trigger);
+      this.triggerRanges.push({ from, to: source.to });
     }
     this.expectSymbol('{', 'Start the scene with {.');
     const items: SceneItem[] = [];
@@ -886,9 +923,7 @@ class Parser {
     let triggerSource: Expression;
     if (this.recover && this.isSymbol('{'))
       triggerSource = this.missing({ ...this.peek, to: this.peek.from });
-    else if (this.recover && this.isIdent() && this.tokens[this.index + 1]?.text === '{')
-      triggerSource = this.stoppedExpression();
-    else triggerSource = this.expression();
+    else triggerSource = this.stoppedExpression();
     if (this.recover && hasOn)
       this.triggerRanges.push({ from: triggerStart, to: triggerSource.to });
     let where: Expression | undefined;
@@ -1260,7 +1295,9 @@ class Parser {
     }
     if (this.acceptWord('set'))
       return { kind: 'is', value, negated, test: 'set', from: value.from, to: this.previous.to };
+    const from = this.peek.from;
     const type = this.typeAtom();
+    this.typeRanges.push({ from, to: Math.max(from, this.previous.to) });
     return { kind: 'is', value, negated, test: type, from: value.from, to: this.previous.to };
   }
 
@@ -1764,27 +1801,57 @@ class Parser {
       if (raw[cursor] === '{') {
         pushText();
         const inner = matchingBrace(raw, cursor);
+        const end = Math.min(inner + 1, raw.length);
         const from = base + cursor + 1;
         const to = base + inner;
-        const nested = new Parser(
-          this.source,
-          lex(this.source.slice(from, to)).map((item) => shift(item, from)),
-          this.recover,
-        );
+        const innerComments: SourceRange[] = [];
+        const tokens = lex(this.source.slice(from, to), innerComments).map((item) => shift(item, from));
+        const comments = innerComments.map((range) => ({ from: range.from + from, to: range.to + from }));
+        const nested = new Parser(this.source, tokens, this.recover);
         let expression: Expression | undefined;
         try {
           if (!nested.diagnostics.length) expression = nested.expression();
+          while (nested.peek.kind === 'semi') nested.take();
+          if (!nested.eof)
+            nested.report('interpolation', 'Use one complete expression inside interpolation braces.', nested.peek);
+          if (nested.hasMissingValue)
+            nested.report('interpolation', 'Complete the expression inside interpolation braces.', nested.peek);
+          if (token.unterminated || inner === raw.length)
+            nested.report('interpolation', 'Close the interpolation and its containing text.', nested.peek);
         } catch {
+          // Invalid embedded expressions keep the language's literal-brace fallback.
           expression = undefined;
         }
+        if (this.recover) this.embeddedComments.push(...comments, ...nested.embeddedComments);
+        if (expression && this.recover) {
+          const recovered = nested.diagnostics.length > 0;
+          const embedded = tokens.filter((item) => item.kind !== 'eof');
+          this.interpolations.push({
+            from,
+            to,
+            expression,
+            tokens: embedded,
+            comments,
+            typeRanges: nested.typeRanges,
+            keywordContexts: nested.keywordContexts,
+            ...(recovered ? { recovered } : {}),
+          });
+          for (const interpolation of nested.interpolations)
+            this.interpolations.push({ ...interpolation, ...(recovered ? { recovered } : {}) });
+          if (!recovered) {
+            this.embeddedTokens.push(...embedded, ...nested.embeddedTokens);
+            this.typeRanges.push(...nested.typeRanges);
+            this.keywordContexts.push(...nested.keywordContexts);
+          }
+        }
         if (!expression || nested.diagnostics.length) {
-          text += raw.slice(cursor, inner + 1);
-          cursor = inner + 1;
+          text += raw.slice(cursor, end);
+          cursor = end;
           continue;
         }
         parts.push(expression);
         interpolated = true;
-        cursor = inner + 1;
+        cursor = end;
         continue;
       }
       text += raw[cursor];
@@ -1925,6 +1992,14 @@ class Parser {
       const value: ScriptType = {
         name: 'Record',
         fields: Object.fromEntries(fields.map((field) => [field.name, field.type])),
+        ...(this.recover
+          ? {
+              fieldRanges: Object.fromEntries(fields.map((field) => [field.name, {
+                from: field.from,
+                to: field.from + field.name.length,
+              }])),
+            }
+          : {}),
       };
       return this.acceptSymbol('?') ? { name: 'Optional', args: [value] } : value;
     }
@@ -2003,6 +2078,7 @@ class Parser {
   }
 
   private missing(token: Token): Expression {
+    this.hasMissingValue = true;
     return { kind: 'literal', value: null, format: 'empty', from: token.from, to: token.to };
   }
 
@@ -2091,6 +2167,8 @@ class Parser {
   private take(): Token {
     const token = this.peek;
     if (token.kind !== 'eof') this.index++;
+    if (token.kind === 'string' && token.unterminated)
+      this.report('string', 'Close this text with its matching quote. Use \\n for a newline.', token);
     if (token.text === 'unclosed-comment')
       this.report('comment', 'Close this comment with */.', token);
     if (
@@ -2339,7 +2417,12 @@ export function parseScriptResult(input: ScriptSourceInput): ParsedScript {
 
 /** Retain incomplete syntax for editor queries without rewriting source or compiler diagnostics. */
 export function parseScriptForAuthoring(source: string): ParsedScript & {
+  /** Original lexer tokens. Embedded string tokens stay separate for lossless formatting. */
   tokens: ScriptToken[];
+  embeddedTokens: ScriptToken[];
+  /** Interpolation comments for editor queries; excluded from the formatter comment stream. */
+  embeddedComments: SourceRange[];
+  interpolations: Interpolation[];
   comments: SourceRange[];
   typeRanges: SourceRange[];
   keywordContexts: KeywordContext[];
@@ -2350,6 +2433,9 @@ export function parseScriptForAuthoring(source: string): ParsedScript & {
     return {
       ...parseScriptResult(source),
       tokens: [],
+      embeddedTokens: [],
+      embeddedComments: [],
+      interpolations: [],
       comments,
       typeRanges: [],
       keywordContexts: [],
@@ -2362,6 +2448,9 @@ export function parseScriptForAuthoring(source: string): ParsedScript & {
       program: parser.parse(),
       diagnostics: parser.diagnostics,
       tokens,
+      embeddedTokens: parser.embeddedTokens,
+      embeddedComments: parser.embeddedComments,
+      interpolations: parser.interpolations,
       comments,
       typeRanges: parser.typeRanges,
       keywordContexts: parser.keywordContexts,
@@ -2373,6 +2462,9 @@ export function parseScriptForAuthoring(source: string): ParsedScript & {
       program: emptyProgram(source),
       diagnostics: error instanceof ScriptError ? error.diagnostics : parser.diagnostics,
       tokens,
+      embeddedTokens: parser.embeddedTokens,
+      embeddedComments: parser.embeddedComments,
+      interpolations: parser.interpolations,
       comments,
       typeRanges: parser.typeRanges,
       keywordContexts: parser.keywordContexts,

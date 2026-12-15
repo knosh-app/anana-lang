@@ -68,6 +68,20 @@ The focused mode first requires the real bundled server to supply semantic token
 
 Use this check for the affected visual correction without repeating the full host functional journey. Inspect all four screenshots. A caller may set `ANANA_HOST_REJECT_SHA` for one run to reject a known stale VSIX; the permanent check does not pin an old artifact hash.
 
+## Focused persist modifier
+
+After packaging, `persist-modifier` runs `ANANA_HOST_PERSIST_ONLY=1 zsh .groundwork/scripts/vscode-host.sh` in the same isolated profile. It also copies the marketplace `budget-planner` extension read-only into the workspace. It requires the real semantic token at `with persist` to be `keyword` and the hover to explain host-backed state over exactly `persist`. In light and dark themes, rendered `persist` must match `with` and differ from `Money`. It captures `persist-hover-{light,dark}.png`. The LSP protocol check covers ordinary `persist` bindings as variables.
+
+## Focused editor support
+
+After packaging, `editor-support` runs `ANANA_HOST_SUPPORT_ONLY=1 zsh .groundwork/scripts/vscode-host.sh` in the same isolated profile. It covers the persist, interpolation, and tag checks in one host start. The driver writes a controlled fixture to `support/main.ana` in the temporary workspace. The fixture uses core imports, a scene, `with persist`, a load `with debounce(…), cache(…)`, `on mount`, a component with `bind` inputs, and an ordinary `let persist` binding. It also reuses the `budget-planner` manifest. The fixture must have zero diagnostics before any edit.
+
+Through the real provider commands, the check requires `keyword` tokens for the contextual words and `variable` for the ordinary binding. Hovers must resolve at the first character of `persist`, `mount`, and `.replace`. An interpolation hover must show `spent: Money`, not the whole string. Completion is checked for `with |`, the remaining load modifier, and `on |` hook phases. In an interpolation, the language-server `spent` item must replace exactly `sp`, and no keyword item may be a statement word. Word-based Text/Snippet items and imported constructors such as `Money` are legal there. `debounce(` signature help must include Duration. Every partial edit is reverted with `workbench.action.files.revert`, and the check asserts that the text is restored.
+
+For partial attribute, `bind:`, and `on:` completions, the check accepts the selection in the real suggest widget. It first waits for the visible widget to show the item. After acceptance, it types a real value into the snippet placeholder (`spent`, `reset_spent`, `"Over"`). It then requires the exact expected line, with following attributes preserved, and zero errors. The zero-error observation waits past the server's change debounce and a provider round trip. `results.json` records the widget text, the accepted line, the filled line, and any errors. In light and dark themes, the check compares rendered DOM colours. `persist`/`debounce`/`cache` must match `with`, and `mount` must match `on`. Interpolation names must differ from literal text. Widgets count as visible by computed style and viewport rectangle. Hovers, suggestions, and parameter hints must appear, and their non-scrollable content must not be clipped. The check finishes with the existing Format Document tag check on `release-radar`.
+
+Inspect `persist-hover-{light,dark}.png`, `interpolation-hover-light.png`, `completion-bind-dark.png` (widget before accepting), `completion-accepted-dark.png` (filled `bind:value={spent}` with `commit="blur"` intact and no error squiggles), `signature-debounce-dark.png`, and `tags-formatted-{light,dark}.png` for legibility. The stdio protocol check owns the full LSP lifecycle.
+
 ## Local publish
 
 Run `bun run check:packages` on the same existing tarballs that `bun run publish:local` will publish. The check must pass first. Do not rebuild, repack, or replace those tarballs between checking and publishing.

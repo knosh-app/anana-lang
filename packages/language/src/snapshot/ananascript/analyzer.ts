@@ -1,6 +1,7 @@
-import { parseScriptResult } from './parser';
+import { locateSource, parseScriptResult } from './parser';
 import { formulaAPIRequest, formulaJSONRequest } from '../formulas-api';
-import { extractTriggers, staticValue } from './authoring';
+import { FormulaError } from '../formulas-types';
+import { adoptModuleGraph, extractTriggers, staticArguments, staticValue } from './authoring';
 import { catalogueMap, hostTypes, type } from './catalogue';
 import { blockExpressions, expressionChildren, resolveType, thingTypes } from './ast';
 import { memberFields, methodSignatures, type CallableSignature } from './signatures';
@@ -68,6 +69,7 @@ interface Scope {
   execution: 'script' | 'scene' | 'helper';
   bindings: Map<string, Binding>;
   item?: ScriptType;
+  callback?: Expression;
   inLoop: boolean;
   action?: string;
   output?: ScriptType;
@@ -81,6 +83,8 @@ interface Scope {
 const pure = new Set(['pure']);
 
 export interface ScopeFact extends SourceRange {
+  /** Scope observed while inferring an opt-in editor recovery expression. */
+  recovered?: boolean;
   bindings: ReadonlyMap<string, Binding>;
   item?: ScriptType;
   inLoop: boolean;
@@ -94,6 +98,10 @@ export interface ExpressionFact {
   scope: ScopeFact;
   type: ScriptType;
   expected?: ScriptType;
+  /** This variable/member is part of a writable place; computed index expressions are reads. */
+  write?: boolean;
+  /** Query-only fact for a recovered interpolation, never an executable source reference. */
+  recovered?: boolean;
   signatures?: CallableSignature[];
 }
 export interface SemanticFacts {
@@ -113,10 +121,14 @@ export interface SemanticFacts {
   accepts: (actual: ScriptType, expected: ScriptType) => boolean;
 }
 
-/** Uses the same semantic walk as compilation; observations and richer authoring types are opt-in. */
+/**
+ * Uses the compiler's semantic walk. Optional parser recovery expressions add query-only facts;
+ * they do not enter the program, diagnostics, declarations, or write identities.
+ */
 export function analyzeScriptForAuthoring(
   program: ScriptProgram,
   options: AnalysisOptions = {},
+  recoveredExpressions: readonly Expression[] = [],
 ): SemanticFacts {
   const facts: SemanticFacts = {
     expressions: new Map(),
@@ -127,7 +139,9 @@ export function analyzeScriptForAuthoring(
     statements: [],
     accepts: () => false,
   };
-  new Analyzer(program, [], options, facts).analyze();
+  const analyzer = new Analyzer(program, [], options, facts, recoveredExpressions);
+  analyzer.analyze();
+  analyzer.analyzeRecovery();
   return facts;
 }
 
@@ -210,6 +224,9 @@ class Analyzer {
     Set<Record<string, ScriptType>>
   >();
   private readonly apiRequests = new Map<string, import('../formulas-api').FormulaAPIRequest>();
+  private readonly recoveryExpressions: Set<Expression>;
+  private readonly recoveryQueries: (() => void)[] = [];
+  private recovering = false;
 
   private summary(roots: readonly (Expression | Block)[], includeHandlers = true): EffectSummary {
     const actions = new Map([...this.actions].map(([name, value]) => [name, value.declaration]));
@@ -853,10 +870,33 @@ class Analyzer {
       );
     return actual;
   }
-  private placeType(node: Expression, scope: Scope, binding = true): ScriptType {
-    if (node.kind === 'variable')
-      return scope.bindings.get(node.name)?.type ?? this.infer(node, undefined, scope);
-    if (node.kind !== 'member' || node.optional) return this.infer(node, undefined, scope);
+  private placeType(node: Expression, scope: Scope, binding = true, unknownReported = false): ScriptType {
+    if (node.kind !== 'variable' && (node.kind !== 'member' || node.optional))
+      return this.infer(node, undefined, scope);
+    const value = this.placeValue(node, scope, binding, unknownReported);
+    if (this.facts)
+      this.facts.expressions.set(node, {
+        ...this.facts.expressions.get(node),
+        node,
+        scope: this.snapshot(node, scope),
+        type: this.resolve(value),
+        ...(this.recovering ? { recovered: true } : { write: true }),
+      });
+    return value;
+  }
+
+  private placeValue(
+    node: Extract<Expression, { kind: 'variable' | 'member' }>,
+    scope: Scope,
+    binding: boolean,
+    unknownReported: boolean,
+  ): ScriptType {
+    if (node.kind === 'variable') {
+      const value = scope.bindings.get(node.name)?.type;
+      if (value) return value;
+      if (unknownReported) return type('Unknown');
+      return this.infer(node, undefined, scope);
+    }
     const receiver = this.resolve(this.placeType(node.object, scope, binding));
     if (receiver.name === 'List') {
       this.expression(node.key, numberType, scope);
@@ -867,6 +907,7 @@ class Analyzer {
       return this.resolve(receiver.args?.[0] ?? anyType);
     }
     if (node.key.kind !== 'literal' || typeof node.key.value !== 'string') {
+      this.infer(node.key, undefined, scope);
       this.report('binding_place', 'Use a declared record field or a Number list index.', node.key);
       return anyType;
     }
@@ -1192,9 +1233,12 @@ class Analyzer {
     private readonly program: ScriptProgram,
     diagnostics: Diagnostic[],
     private readonly options: AnalysisOptions,
-    private readonly facts?: SemanticFacts,
+    private facts?: SemanticFacts,
+    recoveredExpressions: readonly Expression[] = [],
   ) {
+    this.recoveryExpressions = new Set(recoveredExpressions);
     this.graph = new ScriptModuleGraph(program, { recover: !!facts });
+    adoptModuleGraph(this.graph);
     this.currentModule = this.graph.entry;
     this.diagnostics = [...diagnostics];
     const sceneSource = [...this.graph.scopes.values()].some((module) =>
@@ -1434,6 +1478,70 @@ class Analyzer {
     };
   }
 
+  /** Run only after real analysis so unfinished string text cannot affect program diagnostics. */
+  analyzeRecovery() {
+    if (!this.facts || !this.recoveryQueries.length) return;
+    const facts = this.facts;
+    const queries: SemanticFacts = {
+      ...facts,
+      expressions: new Map(facts.expressions),
+      scopes: [],
+      declarations: [],
+      statements: [],
+    };
+    const actions = new Map(this.actions);
+    const locals = this.annotationLocals;
+    const diagnostics = this.graph.diagnostics.length;
+    this.facts = queries;
+    this.recovering = true;
+    try {
+      // Inferring a recovered outer expression can reveal another recovered string inside it.
+      for (let index = 0; index < this.recoveryQueries.length; index++) {
+        try {
+          this.recoveryQueries[index]!();
+        } catch {
+          // A missing operand must not discard facts already inferred for a valid prefix.
+        }
+      }
+    } finally {
+      this.facts = facts;
+      this.recovering = false;
+      this.annotationLocals = locals;
+      this.actions.clear();
+      for (const [name, action] of actions) this.actions.set(name, action);
+      this.graph.diagnostics.length = diagnostics;
+    }
+    for (const [node, fact] of queries.expressions)
+      if (fact.recovered) facts.expressions.set(node, fact);
+    facts.scopes.push(...queries.scopes.filter((scope) => scope.recovered));
+  }
+
+  private captureRecovery(node: Expression, scope: Scope) {
+    if (node.kind !== 'literal' || node.format !== 'text' || !this.recoveryExpressions.size) return;
+    const path = node.path ?? scope.module.path;
+    const contained = [...this.recoveryExpressions].filter((expression) =>
+      (expression.path ?? this.graph.sources.entry) === path &&
+      expression.from >= node.from && expression.to <= node.to,
+    );
+    for (const expression of contained) {
+      const nested = contained.some((other) =>
+        other !== expression && other.from <= expression.from && other.to >= expression.to,
+      );
+      if (nested) continue;
+      this.recoveryExpressions.delete(expression);
+      const local = this.child(scope);
+      const locals = this.annotationLocals;
+      const actions = new Map(this.actions);
+      this.recoveryQueries.push(() => {
+        this.annotationLocals = locals;
+        this.actions.clear();
+        for (const [name, action] of actions) this.actions.set(name, action);
+        locateSource(expression, path);
+        this.infer(expression, undefined, local);
+      });
+    }
+  }
+
   private checkAutomation(declaration: AutomationDeclaration, outer: Scope) {
     const local = this.child({ ...outer, execution: 'script' });
     const trigger = this.infer(declaration.trigger.source, undefined, local);
@@ -1441,6 +1549,7 @@ class Analyzer {
     if (this.facts)
       for (const argument of declaration.activation ?? [])
         this.infer(argument.value, undefined, local);
+    this.checkActivation(declaration, local);
     local.bindings.set('event', { type: event, mutable: false });
     for (const parameter of declaration.parameters) {
       this.noteDeclaredType(parameter.type);
@@ -1470,6 +1579,33 @@ class Analyzer {
         'An automation result must be serializable. It cannot return a View, Job, or handler.',
         declaration.body,
       );
+  }
+
+  private checkActivation(declaration: AutomationDeclaration, scope: Scope) {
+    const args = declaration.activation ?? [];
+    try {
+      staticArguments(args, this.program, [], scope.module);
+    } catch (error) {
+      if (!(error instanceof FormulaError)) throw error;
+      const range = this.configurationArgument(args, scope, error.position) ?? declaration.activationRange ?? declaration;
+      this.report('activation', error.message, range);
+    }
+  }
+
+  private configurationArgument(args: Argument[], scope: Scope, position?: number): Argument | undefined {
+    if (position !== undefined) {
+      const argument = args.find((item) => item.from <= position && position <= item.to);
+      if (argument) return argument;
+    }
+    // Constructor errors can omit a position. Locate them with the same inert evaluator.
+    for (const argument of args) {
+      try {
+        staticValue(argument.value, this.program, undefined, scope.module);
+      } catch (error) {
+        if (!(error instanceof FormulaError)) throw error;
+        return argument;
+      }
+    }
   }
 
   private checkAction(
@@ -1622,10 +1758,9 @@ class Analyzer {
             'Only handlers can assign scene state. Move this assignment into an action.',
             step,
           );
-        const targetType =
-          step.target.kind === 'variable'
-            ? current?.type
-            : this.placeType(step.target, scope, false);
+        const unknownReported = step.target.kind === 'variable' && !current;
+        const place = this.placeType(step.target, scope, false, unknownReported);
+        const targetType = unknownReported ? undefined : place;
         const value = this.expression(step.value, targetType, scope);
         if (
           current?.storage === 'state' &&
@@ -1720,14 +1855,18 @@ class Analyzer {
     if (!this.facts) {
       return this.inferValue(node, expected, scope);
     }
+    const existing = this.facts.expressions.get(node);
+    if (this.recovering && existing && !existing.recovered) return existing.type;
     const fact: ExpressionFact = {
       node,
       scope: this.snapshot(node, scope),
       type: anyType,
       expected,
+      ...(this.recovering ? { recovered: true } : {}),
     };
     this.facts.expressions.set(node, fact);
     fact.type = this.resolve(this.inferValue(node, expected, scope));
+    this.captureRecovery(node, scope);
     if (node.kind === 'call' && node.method && fact.signatures?.length === 1)
       fact.signatures = fact.signatures.map((signature) => ({ ...signature, output: fact.type }));
     return fact.type;
@@ -1943,7 +2082,7 @@ class Analyzer {
         return empty;
       }
       case 'try': {
-        const bodyScope = this.facts ? this.child(scope) : scope;
+        const bodyScope = this.child(scope);
         const body = this.block(node.body, expected, bodyScope);
         const local = this.child(scope);
         if (node.name)
@@ -1970,10 +2109,13 @@ class Analyzer {
         const local = this.child(scope);
         return this.block(node.body, expected, local);
       }
-      case 'wait':
+      case 'wait': {
         this.effects.add('suspend');
-        this.infer(node.target, undefined, scope);
-        if (node.limit) this.infer(node.limit, type('Duration'), scope);
+        let targetType: ScriptType | undefined;
+        if (node.style === 'duration') targetType = type('Duration');
+        if (node.style === 'until') targetType = type('DateTime');
+        const target = this.expression(node.target, targetType, scope);
+        if (node.limit) this.expression(node.limit, type('Duration'), scope);
         if (
           (node.style === 'job' || node.style === 'all' || node.style === 'any') &&
           scope.execution === 'script'
@@ -1990,7 +2132,6 @@ class Analyzer {
             node,
           );
         if (scope.execution !== 'script' && node.style !== 'duration' && node.style !== 'until') {
-          const target = this.infer(node.target, undefined, scope);
           const job = node.style === 'job' ? target : target.args?.[0];
           const variants = job?.name === 'Union' ? (job.args ?? []) : job ? [job] : [];
           if (
@@ -2009,16 +2150,20 @@ class Analyzer {
           );
           return node.style === 'all' ? type('List', value) : value;
         }
+        if (node.style === 'duration' || node.style === 'until') return type('Unit');
         return anyType;
+      }
       case 'lambda': {
         const local = this.child(scope);
         local.output = undefined;
+        local.callback = undefined;
+        const item = scope.callback === node ? scope.item : undefined;
         for (const [index, parameter] of node.parameters.entries()) {
           if (parameter.type) this.noteDeclaredType(parameter.type);
-          let parameterType =
-            parameter.type ?? expected?.parameters?.[index] ?? scope.item ?? anyType;
-          if (this.facts && index > 0 && !parameter.type) parameterType = numberType;
-          if (this.facts) parameterType = this.resolve(parameterType);
+          const contextualType = item && index > 0 ? numberType : item;
+          const parameterType = this.resolve(
+            parameter.type ?? expected?.parameters?.[index] ?? contextualType ?? anyType,
+          );
           local.bindings.set(parameter.name, {
             origin: { ...parameter, path: node.path },
             type: parameterType,
@@ -2187,7 +2332,17 @@ class Analyzer {
 
   private member(node: Extract<Expression, { kind: 'member' }>, scope: Scope): ScriptType {
     const object = this.infer(node.object, undefined, scope);
-    this.optionalUse(object, node.object);
+    if (!node.optional) this.optionalUse(object, node.object);
+    const resolved = this.resolve(object);
+    if (node.optional && ['Empty', 'Null'].includes(resolved.name)) return empty;
+    const receiver = this.unwrap(resolved);
+    const value = this.memberValue(node, receiver);
+    if (node.optional && receiver !== resolved && value.name !== 'Optional')
+      return type('Optional', value);
+    return value;
+  }
+
+  private memberValue(node: Extract<Expression, { kind: 'member' }>, object: ScriptType): ScriptType {
     const key =
       node.key.kind === 'literal' && typeof node.key.value === 'string' ? node.key.value : '';
     const symbol = object.moduleExport ? this.graph.symbol(object.moduleExport) : undefined;
@@ -2335,8 +2490,10 @@ class Analyzer {
         const item = this.unwrap(receiver.args?.[0] ?? anyType);
         const local = this.child(scope);
         local.item = item;
+        local.bindings.set('index', { type: numberType, mutable: false, kind: 'parameter' });
         local.mapped = node.name === 'map';
         const argument = node.args[1]?.value;
+        local.callback = argument;
         let projected = item;
         if (argument) {
           let callbackExpected: ScriptType | undefined;
@@ -2910,6 +3067,7 @@ class Analyzer {
       scene: scope.scene,
       mode: scope.mode,
       execution: scope.execution,
+      ...(this.recovering ? { recovered: true } : {}),
     };
   }
   private observeScope(range: SourceRange, scope: Scope) {
@@ -2968,6 +3126,7 @@ class Analyzer {
     return type('Unknown');
   }
   private report(code: string, message: string, range: SourceRange, fix?: string) {
+    if (this.recovering) return;
     const path = range.path ?? this.currentModule.path;
     const source = this.graph.sources.files[path] ?? this.program.source;
     const item = diagnostic(source, code, message, { ...range, path });

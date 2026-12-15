@@ -100,7 +100,13 @@ export function methodSignatures(receiver: ScriptType): CallableSignature[] {
     const shared = variants
       .flat()
       .filter((entry) => variants.every((items) => items.some((item) => item.name === entry.name)));
-    return [...new Map(shared.map((entry) => [JSON.stringify(entry), entry])).values()];
+    // Authoring-only source spans must not split otherwise identical variants.
+    // A ScriptType (string `name`) drops its fieldRanges; a `fields` entry so named is kept.
+    const key = (entry: CallableSignature) =>
+      JSON.stringify(entry, function (this: Record<string, unknown>, name, value) {
+        return name === 'fieldRanges' && typeof this.name === 'string' ? undefined : value;
+      });
+    return [...new Map(shared.map((entry) => [key(entry), entry])).values()];
   }
   const result: CallableSignature[] = [];
   if (receiver.name === 'Load')
@@ -160,6 +166,11 @@ export function methodSignatures(receiver: ScriptType): CallableSignature[] {
           name === 'trim' ? 'Remove surrounding whitespace.' : 'Convert text to lowercase.',
         ),
       );
+  if (receiver.name === 'Text') {
+    // Text.replace lowers to the raw regular-expression replacement contract, seeded with the receiver.
+    const replace = hostCatalogue.find((entry) => entry.name === 'replace');
+    if (replace) result.push({ ...replace, parameters: replace.parameters.slice(1) });
+  }
   if (receiver.name === 'Number' || receiver.name === 'Money')
     result.push(
       signature('round', [], receiver, 'Round Money to two decimal places; keep Number unchanged.'),

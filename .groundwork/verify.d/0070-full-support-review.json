@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "full-support-review": {
+      "command": "if [ ! -s .groundwork/tmp/full-support-review.md ] || [ ! -s .groundwork/tmp/full-support-review-result.json ]; then echo 'Independent full-support review evidence is not ready.'; exit 2; fi\nbun .groundwork/scripts/full-support-review.ts",
+      "expect": "Retain the independent reviewers' source-matched conclusions, exact plan requirement coverage, full formatter-output review, and actual rendered-editor evidence assessment without generating approval",
+      "kind": "agent",
+      "required": false,
+      "paths": ["packages/**", "scripts/**", ".github/**", ".groundwork/scripts/**", ".groundwork/config/**", ".groundwork/guides/**", ".groundwork/verify.d/**", ".groundwork/decisions/**", ".groundwork/VERIFY.md", "package.json", "bun.lock", "tsconfig.json", "README.md", "AGENTS.md", "LICENSE", ".gitignore"],
+      "covers": ["full-support-review"],
+      "artifacts": ["full-support-review.md"],
+      "result": "full-support-review-result.json"
+    }
+  },
+  "behaviours": {
+    "full-support-review": {
+      "description": "Independent source and evidence review records documented language-tool coverage, confirmed defects, and evidence limits for the reviewed source",
+      "entry": "bun .groundwork/scripts/full-support-review.ts after independent reviews are available",
+      "guide": ".groundwork/guides/full-language-support.md#independent-review"
+    }
+  }
+}

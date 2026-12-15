@@ -7,13 +7,14 @@
   "repository": {
     "expression": {
       "patterns": [
+        { "include": "#scene-items" },
         { "include": "#comments" },
         { "include": "#strings" },
         { "include": "#reference" },
         { "include": "#import" },
         { "include": "#markup" },
+        { "include": "#component-parameters" },
         { "include": "#declarations" },
-        { "include": "#scene-items" },
         { "include": "#keywords" },
         { "include": "#constants" },
         { "include": "#time" },
@@ -25,6 +26,33 @@
         { "include": "#braces" },
         { "include": "#punctuation" }
       ]
+    },
+    "component-parameters": {
+      "comment": "A component parameter list; `bind`/`on` here are parameter modifiers, never scene hooks, even when the name is on the next line.",
+      "begin": "\\b(component)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\()",
+      "end": "(\\))|(?=^\\s*(?:(?:export\\s+)?module\\s+[A-Za-z_]|(?:scene|automation|action|type)\\s+[A-Za-z_]|component\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\(|let\\s+[A-Za-z_{]))",
+      "beginCaptures": {
+        "1": { "name": "storage.type.class.ananascript" },
+        "2": { "name": "entity.name.type.class.ananascript" }
+      },
+      "patterns": [
+        {
+          "match": "(?:(?<=^\\s*)|(?<=[(,]\\s*)|(?<=[(,]))((?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*)(bind)\\b(?=(?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*(?:[A-Za-z_][A-Za-z0-9_]*(?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*:|//|$))",
+          "captures": {
+            "1": { "patterns": [{ "include": "#comments" }] },
+            "2": { "name": "storage.modifier.ananascript" }
+          }
+        },
+        { "include": "#comments" },
+        { "name": "storage.modifier.ananascript", "match": "\\bon\\b" },
+        { "include": "#parentheses" },
+        { "include": "#expression" }
+      ]
+    },
+    "parentheses": {
+      "begin": "\\(",
+      "end": "\\)|(?=^\\s*(?:(?:export\\s+)?module\\s+[A-Za-z_]|(?:scene|automation|action|type)\\s+[A-Za-z_]|component\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\(|let\\s+[A-Za-z_{]|(?:state|load)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[:=]|view\\s*\\{|on\\s+(?:mount|unmount|show|hide)\\b|on\\s+every\\s*\\())",
+      "patterns": [{ "include": "#parentheses" }, { "include": "#expression" }]
     },
     "comments": {
       "patterns": [
@@ -64,7 +92,13 @@
     },
     "string-content": {
       "patterns": [
-        { "name": "constant.character.escape.ananascript", "match": "\\\\.|\\{\\{|\\}\\}" },
+        { "name": "constant.character.escape.ananascript", "match": "\\\\[\"'\\\\/bfnrt]|\\{\\{|\\}\\}" },
+        {
+          "comment": "A backslash before a physical line break continues the string on the next line.",
+          "name": "constant.character.escape.line-continuation.ananascript",
+          "begin": "\\\\$",
+          "end": "^"
+        },
         {
           "name": "meta.template.expression.ananascript",
           "contentName": "meta.embedded.line.ananascript",
@@ -130,22 +164,43 @@
     "scene-items": {
       "patterns": [
         {
-          "match": "^\\s*(state|load)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?:(?<=^\\s*)|(?<=[{;]\\s*)|^|(?<=[{;]))((?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*)(state|load)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "storage.modifier.ananascript" },
-            "2": { "name": "variable.other.declaration.ananascript" }
+            "1": { "patterns": [{ "include": "#comments" }] },
+            "2": { "name": "storage.modifier.ananascript" },
+            "3": { "name": "variable.other.declaration.ananascript" }
           }
         },
         {
-          "match": "^\\s*(view)(?=\\s*\\{)",
-          "captures": { "1": { "name": "storage.type.view.ananascript" } }
+          "match": "(?:(?<=^\\s*)|(?<=[{;]\\s*)|^|(?<=[{;]))((?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*)(view)(?=\\s*\\{)",
+          "captures": {
+            "1": { "patterns": [{ "include": "#comments" }] },
+            "2": { "name": "storage.type.view.ananascript" }
+          }
         },
         {
-          "match": "\\b(on)\\s+(mount|unmount|show|hide|every)\\b",
+          "match": "\\b(on)\\s+(?:(mount|unmount|show|hide)\\b(?!\\s*:)|(every)(?=\\s*\\())",
           "captures": {
             "1": { "name": "keyword.control.ananascript" },
-            "2": { "name": "support.function.hook.ananascript" }
+            "2": { "name": "keyword.control.hook.ananascript" },
+            "3": { "name": "keyword.control.hook.ananascript" }
           }
+        },
+        {
+          "comment": "A hook phase may follow `on` on the next line.",
+          "begin": "\\b(on)\\s*$",
+          "end": "(?=\\S)",
+          "applyEndPatternLast": 1,
+          "beginCaptures": { "1": { "name": "keyword.control.ananascript" } },
+          "patterns": [
+            {
+              "match": "^\\s*(?:(mount|unmount|show|hide)\\b(?!\\s*:)|(every)(?=\\s*\\())",
+              "captures": {
+                "1": { "name": "keyword.control.hook.ananascript" },
+                "2": { "name": "keyword.control.hook.ananascript" }
+              }
+            }
+          ]
         },
         {
           "match": "\\b(accepts)\\s+(children)\\b",
@@ -162,9 +217,34 @@
     },
     "keywords": {
       "patterns": [
+        { "include": "#modifier-list" },
+        {
+          "comment": "`wait until`: comments/newlines may precede `until`; the context ends at the marker or the first other token, so the operand is ordinary.",
+          "begin": "\\b(wait)\\b",
+          "end": "\\b(until)\\b|(?=[^\\s/])",
+          "beginCaptures": { "1": { "name": "keyword.control.ananascript" } },
+          "endCaptures": { "1": { "name": "keyword.control.ananascript" } },
+          "patterns": [{ "include": "#comments" }]
+        },
+        {
+          "comment": "`wait for all|any`. A loop variable named all/any is followed by the reserved `in`, so it stays ordinary.",
+          "begin": "\\b(for)\\b",
+          "end": "\\b(all|any)\\b(?!(?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*(?:\\bin\\b|,))|(?=[^\\s/])",
+          "beginCaptures": { "1": { "name": "keyword.control.ananascript" } },
+          "endCaptures": { "1": { "name": "keyword.control.ananascript" } },
+          "patterns": [{ "include": "#comments" }]
+        },
+        {
+          "match": "\\b(up)\\b((?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*)\\b(to)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.ananascript" },
+            "2": { "patterns": [{ "include": "#comments" }] },
+            "3": { "name": "keyword.control.ananascript" }
+          }
+        },
         {
           "name": "keyword.control.ananascript",
-          "match": "\\b(?:if|else|for|in|repeat|try|catch|retry|wait|until|all|any|up|to|async|fail|return|stop|skip|break|with|where|on|activation)\\b"
+          "match": "\\b(?:if|else|for|in|repeat|try|catch|retry|wait|async|fail|return|stop|skip|break|with|where|on)\\b"
         },
         {
           "match": "\\b(is)\\s+(?:(not)\\s+)?(set|empty)\\b",
@@ -178,10 +258,7 @@
         { "name": "keyword.operator.expression.ananascript", "match": "\\bis\\b" }
       ]
     },
-    "constants": {
-      "name": "constant.language.ananascript",
-      "match": "\\b(?:true|false|empty)\\b"
-    },
+    "constants": { "name": "constant.language.ananascript", "match": "\\b(?:true|false|empty)\\b" },
     "time": {
       "name": "constant.numeric.time.ananascript",
       "match": "(?<![\\w)\\]}.])\\b\\d{2}:\\d{2}(?![\\d.])"
@@ -194,16 +271,24 @@
       "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()",
       "captures": { "1": { "name": "entity.name.function.ananascript" } }
     },
-    "types": {
-      "name": "entity.name.type.ananascript",
-      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
-    },
+    "types": { "name": "entity.name.type.ananascript", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     "properties": {
-      "match": "(\\?\\.|\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
-      "captures": {
-        "1": { "name": "punctuation.accessor.ananascript" },
-        "2": { "name": "variable.other.property.ananascript" }
-      }
+      "patterns": [
+        {
+          "match": "(\\?\\.|\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.accessor.ananascript" },
+            "2": { "name": "entity.name.function.member.ananascript" }
+          }
+        },
+        {
+          "match": "(\\?\\.|\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "punctuation.accessor.ananascript" },
+            "2": { "name": "variable.other.property.ananascript" }
+          }
+        }
+      ]
     },
     "operators": {
       "patterns": [
@@ -229,27 +314,32 @@
       ]
     },
     "markup": {
+      "comment": "Phases: opening name (begin), attributes (\\G child), body (`>`…`</` inside attributes), closing name (parent patterns, may span lines), final `>` (end).",
       "name": "meta.tag.ananascript",
-      "begin": "(?<![\\w)\\]}.])(<)(?:([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?=[\\s/>])|(?=>))",
-      "end": "(/>)|(</)([A-Za-z_][A-Za-z0-9_.]*)?\\s*(>)",
+      "begin": "(?<![\\w)\\]}.])(<)(?:([A-Za-z_][A-Za-z0-9_]*(?:\\s*\\.\\s*[A-Za-z_][A-Za-z0-9_]*)*)(?=[\\s/>.]|$)|(?=>))",
+      "end": "(/>)|(>)",
+      "applyEndPatternLast": 1,
       "beginCaptures": {
         "1": { "name": "punctuation.definition.tag.begin.ananascript" },
         "2": { "name": "entity.name.tag.ananascript" }
       },
       "endCaptures": {
         "1": { "name": "punctuation.definition.tag.end.ananascript" },
-        "2": { "name": "punctuation.definition.tag.begin.ananascript" },
-        "3": { "name": "entity.name.tag.ananascript" },
-        "4": { "name": "punctuation.definition.tag.end.ananascript" }
+        "2": { "name": "punctuation.definition.tag.end.ananascript" }
       },
       "patterns": [
         {
           "name": "meta.tag.attributes.ananascript",
-          "begin": "\\G",
-          "end": "(?=/>)|(>)",
-          "endCaptures": { "1": { "name": "punctuation.definition.tag.end.ananascript" } },
+          "begin": "\\G(?!/>)",
+          "end": "(?=/>)|(?<=</)",
           "patterns": [
             { "include": "#comments" },
+            {
+              "comment": "A qualified tag name may continue on the next line (`ui` ⏎ `. Panel`).",
+              "begin": "\\.",
+              "end": "[A-Za-z_][A-Za-z0-9_]*|(?=\\S)",
+              "endCaptures": { "0": { "name": "entity.name.tag.ananascript" } }
+            },
             {
               "match": "\\b(bind|on)(:)([A-Za-z_][A-Za-z0-9_]*)",
               "captures": {
@@ -261,12 +351,22 @@
             { "name": "entity.other.attribute-name.ananascript", "match": "[A-Za-z_][A-Za-z0-9_]*" },
             { "name": "keyword.operator.assignment.ananascript", "match": "=" },
             { "include": "#strings" },
-            { "include": "#markup-embedded" }
+            { "include": "#markup-embedded" },
+            {
+              "name": "meta.tag.body.ananascript",
+              "begin": ">",
+              "end": "</",
+              "beginCaptures": { "0": { "name": "punctuation.definition.tag.end.ananascript" } },
+              "endCaptures": { "0": { "name": "punctuation.definition.tag.begin.ananascript" } },
+              "patterns": [
+                { "include": "#markup" },
+                { "include": "#markup-embedded" },
+                { "name": "constant.character.escape.ananascript", "match": "\\{\\{|\\}\\}" }
+              ]
+            }
           ]
         },
-        { "include": "#markup" },
-        { "include": "#markup-embedded" },
-        { "name": "constant.character.escape.ananascript", "match": "\\{\\{|\\}\\}" }
+        { "comment": "Closing tag name; whitespace and line breaks may separate its parts.", "name": "entity.name.tag.ananascript", "match": "[A-Za-z_][A-Za-z0-9_]*" }
       ]
     },
     "markup-embedded": {
@@ -276,6 +376,25 @@
       "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.ananascript" } },
       "endCaptures": { "0": { "name": "punctuation.section.embedded.end.ananascript" } },
       "patterns": [{ "include": "#expression" }]
+    },
+    "modifier-list": {
+      "comment": "State/load modifiers (`with persist`, `with debounce(d), cache(d)`) and automation `with activation(...)`. Newlines and comments are allowed after `with` and commas.",
+      "begin": "\\b(with)\\b(?=(?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*(?:(?:persist|debounce|cache|activation)\\b|//|/\\*|$))",
+      "end": "(?=[;{}\\])=<>+*%|?\"'0-9]|\\b(?!(?:persist|debounce|cache|activation)\\b)[A-Za-z_])|(?<!with|//.*)(?<=[A-Za-z0-9_)])(?=(?:\\s|/\\*(?:[^*]|\\*(?!/))*\\*/)*(?://.*)?$)",
+      "beginCaptures": { "1": { "name": "keyword.control.ananascript" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "keyword.control.modifier.ananascript", "match": "\\b(?:persist|debounce|cache)\\b" },
+        { "name": "keyword.control.ananascript", "match": "\\bactivation\\b" },
+        {
+          "begin": "\\(",
+          "end": "(\\))|(?=^\\s*(?:(?:export\\s+)?module\\s+[A-Za-z_]|(?:scene|automation|action|type)\\s+[A-Za-z_]|component\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\(|let\\s+[A-Za-z_{]|(?:state|load)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[:=]|view\\s*\\{|on\\s+(?:mount|unmount|show|hide)\\b|on\\s+every\\s*\\())",
+          "beginCaptures": { "0": { "name": "punctuation.section.arguments.begin.ananascript" } },
+          "endCaptures": { "1": { "name": "punctuation.section.arguments.end.ananascript" } },
+          "patterns": [{ "include": "#parentheses" }, { "include": "#expression" }]
+        },
+        { "name": "punctuation.separator.comma.ananascript", "match": "," }
+      ]
     }
   }
 }

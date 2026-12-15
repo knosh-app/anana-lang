@@ -347,9 +347,336 @@ async function checkFormattedTags(doc, editor) {
   }
 }
 
+const PERSIST_LINE = 'Money(5000) with persist';
+
+// Semantic token type at `pos`, decoded from the real provider's relative encoding.
+async function semanticTypeAt(uri, pos) {
+  const legend = await provide('vscode.provideDocumentSemanticTokensLegend', uri);
+  const { data } = await provide('vscode.provideDocumentSemanticTokens', uri);
+  let line = 0;
+  let character = 0;
+  for (let i = 0; i < data.length; i += 5) {
+    line += data[i];
+    character = data[i] ? data[i + 1] : character + data[i + 1];
+    if (line === pos.line && character <= pos.character && character + data[i + 2] > pos.character) return legend.tokenTypes[data[i + 3]];
+  }
+  return undefined;
+}
+
+async function waitForKeywordPersist() {
+  const deadline = Date.now() + TIMEOUT;
+  for (;;) {
+    const spans = await lineColors(PERSIST_LINE);
+    const withColor = spans && (spans.find(([t]) => t.trim() === 'with') || [])[1];
+    const persistColor = spans && (spans.find(([t]) => t.trim() === 'persist') || [])[1];
+    const moneyColor = spans && spanColor(spans, 'Money');
+    if (persistColor && persistColor === withColor && persistColor !== moneyColor) return { withColor, persistColor, moneyColor };
+    if (Date.now() > deadline) throw new Error(`persist not keyword-coloured: ${JSON.stringify(spans)}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+async function runPersistOnly() {
+  const uri = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'budget/main.ana');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(doc);
+  const pos = positionOf(doc, PERSIST_LINE, PERSIST_LINE.length - 5);
+  await check('persist modifier: semantic keyword and exact hover', async () => {
+    const ext = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(ext && ext.extensionPath.startsWith(EXT_DIR), 'extension not from isolated VSIX install');
+    const type = await semanticTypeAt(uri, pos);
+    assert.equal(type, 'keyword');
+    const hovers = await provide('vscode.executeHoverProvider', uri, pos);
+    assert.match(hoverText(hovers), /host-managed/);
+    const { start, end } = hovers[0].range;
+    assert.equal(doc.getText(new vscode.Range(start, end)), 'persist');
+    return { type, hoverRange: [start.character, end.character] };
+  });
+  for (const [theme, mode] of [['Default Light Modern', 'light'], ['Default Dark Modern', 'dark']]) {
+    await check(`persist rendered as keyword with hover: ${mode}`, async () => {
+      await setTheme(theme);
+      editor.selection = new vscode.Selection(pos, pos);
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+      try {
+        return await waitForKeywordPersist();
+      } finally {
+        await vscode.commands.executeCommand('editor.action.showHover');
+        await new Promise((r) => setTimeout(r, 1200));
+        await screenshot(`persist-hover-${mode}`);
+      }
+    });
+  }
+}
+
+const LIGHT = ['Default Light Modern', 'light'];
+const DARK = ['Default Dark Modern', 'dark'];
+const labelOf = (i) => (typeof i.label === 'string' ? i.label : i.label.label);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Visible (computed style + viewport rect) editor widget text, and whether non-scrollable content is clipped.
+async function widget(selector) {
+  const expression = `(() => {
+    const visible = (e) => {
+      const s = getComputedStyle(e);
+      const r = e.getBoundingClientRect();
+      return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0 && r.width > 0 && r.height > 0 &&
+        r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+    };
+    const w = [...document.querySelectorAll(${JSON.stringify(selector)})].find(visible);
+    if (!w) return null;
+    const clipped = [...w.querySelectorAll('*'), w].some((e) => !e.closest('.monaco-scrollable-element') &&
+      getComputedStyle(e).overflow === 'hidden' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1));
+    return { text: w.textContent.replace(/\\u00a0/g, ' ').slice(0, 400), clipped };
+  })()`;
+  const { result } = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+  return result.value;
+}
+
+async function waitWidget(selector) {
+  const deadline = Date.now() + TIMEOUT;
+  for (;;) {
+    const shown = await widget(selector);
+    if (shown) return shown;
+    if (Date.now() > deadline) throw new Error(`Widget not visible: ${selector}`);
+    await pause(200);
+  }
+}
+
+async function revert(doc, original) {
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+  assert.equal(doc.getText(), original, 'fixture not restored');
+}
+
+// Replaces `from` with `to` (caret at `|`), runs fn(position), then reverts the document.
+async function withPartialEdit(doc, editor, from, to, fn) {
+  const original = doc.getText();
+  const start = doc.offsetAt(positionOf(doc, from));
+  await editor.edit((b) => b.replace(new vscode.Range(doc.positionAt(start), doc.positionAt(start + from.length)), to.replace('|', '')));
+  const pos = doc.positionAt(start + to.indexOf('|'));
+  editor.selection = new vscode.Selection(pos, pos);
+  editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+  try {
+    return await fn(pos);
+  } finally {
+    await vscode.commands.executeCommand('hideSuggestWidget');
+    await revert(doc, original);
+  }
+}
+
+const completionItems = async (doc, pos) => (await provide('vscode.executeCompletionItemProvider', doc.uri, pos)).items;
+const completionLabels = async (doc, pos) => (await completionItems(doc, pos)).map(labelOf);
+
+// Accepts the real suggest widget's selection, types `fill` into the snippet placeholder,
+// and requires the exact `want` line with zero errors before the document is reverted.
+async function acceptSuggestion(doc, editor, { from, to, expected, fill, want, shot, acceptedShot }) {
+  return withPartialEdit(doc, editor, from, to, async (pos) => {
+    const labels = await completionLabels(doc, pos);
+    assert.ok(labels.includes(expected), `missing ${expected}: ${labels}`);
+    await vscode.commands.executeCommand('editor.action.triggerSuggest');
+    const shown = await waitWidget('.suggest-widget');
+    assert.match(shown.text, new RegExp(expected), `suggest widget lacks ${expected}: ${shown.text}`);
+    if (shot) await screenshot(shot);
+    await vscode.commands.executeCommand('acceptSelectedSuggestion');
+    await pause(300);
+    const accepted = doc.lineAt(pos.line).text.trim();
+    await vscode.commands.executeCommand('type', { text: fill });
+    const line = doc.lineAt(pos.line).text.trim();
+    let errors = [];
+    try {
+      await pause(300); // past the server's 75ms change debounce before trusting an empty set
+      await waitDiagnostics(doc.uri, (e) => e.length === 0, 'zero errors after filled completion');
+      await provide('vscode.provideDocumentSemanticTokens', doc.uri); // server round-trip on the latest version
+    } catch {
+      // recorded below
+    }
+    errors = errorsOf(doc.uri).map((d) => d.message);
+    const detail = { widget: shown, accepted, line, errors };
+    if (acceptedShot) {
+      await vscode.commands.executeCommand('hideSuggestWidget');
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+      await pause(300);
+      await screenshot(acceptedShot);
+    }
+    assert.equal(line, want, `filled line wrong: ${JSON.stringify(detail)}`);
+    assert.deepEqual(errors, [], `errors after fill: ${JSON.stringify(detail)}`);
+    return detail;
+  });
+}
+
+async function waitForSameColor(needle, words, contrast) {
+  const deadline = Date.now() + TIMEOUT;
+  for (;;) {
+    const spans = await lineColors(needle);
+    const colors = spans && words.map((w) => (spans.find(([t]) => t.trim() === w) || [])[1]);
+    const other = spans && contrast && spanColor(spans, contrast);
+    if (colors && colors[0] && new Set(colors).size === 1 && (!contrast || other !== colors[0])) return { words, color: colors[0], contrast: other };
+    if (Date.now() > deadline) throw new Error(`${words} not uniform on "${needle}": ${JSON.stringify(spans)}`);
+    await pause(250);
+  }
+}
+
+async function showHoverShot(editor, pos, shot) {
+  editor.selection = new vscode.Selection(pos, pos);
+  editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+  await vscode.commands.executeCommand('editor.action.showHover');
+  const shown = await waitWidget('.monaco-hover');
+  if (shot) await screenshot(shot);
+  await vscode.commands.executeCommand('editor.action.hideHover');
+  assert.ok(shown && !shown.clipped, `hover missing or clipped: ${JSON.stringify(shown)}`);
+  return shown;
+}
+
+async function hoverAt(doc, needle, offset, word) {
+  const pos = positionOf(doc, needle, offset);
+  const hovers = await provide('vscode.executeHoverProvider', doc.uri, pos);
+  const { start, end } = hovers[0].range;
+  assert.equal(doc.getText(new vscode.Range(start, end)), word);
+  return { pos, text: hoverText(hovers) };
+}
+
+async function supportPreconditions(doc) {
+  const ext = vscode.extensions.getExtension(EXTENSION_ID);
+  assert.ok(ext && ext.extensionPath.startsWith(EXT_DIR), 'extension not from isolated VSIX install');
+  await ext.activate();
+  assert.equal(doc.languageId, 'ananascript');
+  const tokens = await provide('vscode.provideDocumentSemanticTokens', doc.uri);
+  assert.ok(tokens && tokens.data.length > 0, 'no semantic tokens');
+  const diags = await waitFor(vscode.languages.onDidChangeDiagnostics, () => {
+    const all = vscode.languages.getDiagnostics(doc.uri);
+    return all.length === 0 && all;
+  }, 'zero-diagnostic support fixture');
+  return { version: ext.packageJSON.version, semanticOn: vscode.workspace.getConfiguration('editor', doc).get('semanticHighlighting.enabled'), diagnostics: diags.length };
+}
+
+const CONTEXTUAL = [
+  ['with persist', 5, 'keyword'], ['with debounce', 5, 'keyword'], ['cache(5', 0, 'keyword'],
+  ['on mount', 0, 'keyword'], ['on mount', 3, 'keyword'], ['let persist', 4, 'variable'],
+];
+
+const STATEMENT_WORDS = ['let', 'state', 'load', 'action', 'view', 'return', 'component', 'scene', 'wait'];
+const GENERIC_KINDS = [vscode.CompletionItemKind.Text, vscode.CompletionItemKind.Snippet];
+
+// The LSP `spent` item replaces exactly `sp`; keyword items exclude statement words.
+// Word-based Text/Snippet items and imported constructors such as Money are legal and ignored.
+async function interpolationCompletion(doc, pos) {
+  const items = await completionItems(doc, pos);
+  const spent = items.find((i) => labelOf(i) === 'spent' && !GENERIC_KINDS.includes(i.kind));
+  assert.ok(spent, `no LSP spent item: ${items.map((i) => `${labelOf(i)}:${i.kind}`)}`);
+  const range = spent.range && (spent.range.replacing || spent.range);
+  assert.ok(range, 'spent item has no range');
+  assert.equal(doc.getText(range), 'sp', 'spent item range');
+  const keywords = items.filter((i) => i.kind === vscode.CompletionItemKind.Keyword).map(labelOf);
+  const illegal = keywords.filter((l) => STATEMENT_WORDS.includes(l));
+  assert.deepEqual(illegal, [], `statement keywords in interpolation: ${keywords}`);
+  return { spent: { kind: vscode.CompletionItemKind[spent.kind], detail: spent.detail }, keywords };
+}
+
+async function supportApiChecks(doc, editor) {
+  await check('contextual words: semantic types (keyword vs ordinary binding)', async () => {
+    const out = [];
+    for (const [needle, offset, want] of CONTEXTUAL) {
+      const type = await semanticTypeAt(doc.uri, positionOf(doc, needle, offset));
+      assert.equal(type, want, `${needle}@${offset}`);
+      out.push([needle, offset, type]);
+    }
+    return out;
+  });
+  await check('hover: first-character boundaries and embedded interpolation name', async () => {
+    const persist = await hoverAt(doc, 'with persist', 5, 'persist');
+    assert.match(persist.text, /host-managed/);
+    const mount = await hoverAt(doc, 'on mount', 3, 'mount');
+    assert.doesNotMatch(mount.text, /mount: Number/);
+    const receiver = await hoverAt(doc, '.replace(', 1, 'replace');
+    assert.match(receiver.text, /replace/);
+    const name = await hoverAt(doc, 'value="{spent}"', 9, 'spent');
+    assert.match(name.text, /spent: Money/);
+    assert.doesNotMatch(name.text, /Text/);
+    return { persist: persist.text, mount: mount.text, receiver: receiver.text, interpolation: name.text };
+  });
+  await check('completion: contextual modifier, hook, and interpolation positions', async () => {
+    const at = (from, to) => withPartialEdit(doc, editor, from, to, (pos) => completionLabels(doc, pos));
+    const state = await at('Money(0) with persist', 'Money(0) with |');
+    assert.ok(state.includes('persist'), `state with: ${state}`);
+    const load = await at(', cache(5.minutes)', ', |');
+    assert.deepEqual(load.filter((l) => ['cache', 'debounce', 'persist'].includes(l)), ['cache']);
+    const hook = await at('on mount {', 'on | {');
+    assert.ok(hook.includes('mount') && hook.includes('every'), `hook: ${hook}`);
+    const interp = await withPartialEdit(doc, editor, 'value="{spent}"', 'value="{sp|}"', (pos) => interpolationCompletion(doc, pos));
+    return { state, load, hook: hook.slice(0, 10), interp };
+  });
+  await check('signature help: debounce duration', async () => {
+    const help = await provide('vscode.executeSignatureHelpProvider', doc.uri, positionOf(doc, 'debounce(', 9), '(');
+    const labels = help.signatures.map((s) => s.label);
+    assert.ok(labels.some((l) => /debounce/.test(l) && /Duration/.test(l)), JSON.stringify(labels));
+    return labels;
+  });
+}
+
+async function supportVisualChecks(doc, editor) {
+  for (const [theme, mode] of [LIGHT, DARK]) {
+    await check(`rendered contextual keywords and interpolation: ${mode}`, async () => {
+      await setTheme(theme);
+      editor.revealRange(new vscode.Range(positionOf(doc, 'with persist'), positionOf(doc, 'with persist')), vscode.TextEditorRevealType.InCenter);
+      const persist = await waitForSameColor('Money(5000) with persist', ['with', 'persist'], 'Money');
+      const load = await waitForSameColor('with debounce', ['with', 'debounce', 'cache']);
+      const hook = await waitForSameColor('on mount', ['on', 'mount']);
+      const pos = positionOf(doc, 'value="Left {');
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+      const interpolation = await waitForDistinctInterpolation('value="Left {', 'Left', 'remaining');
+      return { persist, load, hook, interpolation: [interpolation.literalColor, interpolation.nameColor] };
+    });
+    await check(`persist hover rendered: ${mode}`, () => showHoverShot(editor, positionOf(doc, 'with persist', 5), `persist-hover-${mode}`));
+    if (mode === 'light') {
+      await check('interpolation hover rendered: light', () => showHoverShot(editor, positionOf(doc, 'value="{spent}"', 9), 'interpolation-hover-light'));
+    }
+  }
+  await supportAcceptedCompletions(doc, editor);
+  await check('signature help rendered: dark', async () => {
+    const pos = positionOf(doc, 'debounce(', 9);
+    editor.selection = new vscode.Selection(pos, pos);
+    await vscode.commands.executeCommand('editor.action.triggerParameterHints');
+    const shown = await waitWidget('.parameter-hints-widget');
+    await screenshot('signature-debounce-dark');
+    await vscode.commands.executeCommand('closeParameterHints');
+    assert.ok(shown && /Duration/.test(shown.text) && !shown.clipped, JSON.stringify(shown));
+    return shown;
+  });
+}
+
+async function supportAcceptedCompletions(doc, editor) {
+  const cases = [
+    { name: 'bind:', from: 'bind:value={spent} commit', to: 'bind:| commit', expected: 'bind:value', fill: 'spent',
+      want: '<MoneyField title="Spent so far" bind:value={spent} commit="blur" />', shot: 'completion-bind-dark', acceptedShot: 'completion-accepted-dark' },
+    { name: 'on:', from: 'on:press={reset_spent} />', to: 'on:| />', expected: 'on:press', fill: 'reset_spent',
+      want: '<Action title="Reset spent" tone="danger" on:press={reset_spent} />' },
+    { name: 'partial attribute', from: 'value="{spent}" />', to: 'value="{spent}" det| />', expected: 'detail', fill: '"Over"',
+      want: '<Metric label="Spent" value="{spent}" detail={"Over"} />' },
+  ];
+  for (const c of cases) {
+    await check(`accepted completion: ${c.name}`, () => acceptSuggestion(doc, editor, c));
+  }
+}
+
+async function runSupportOnly() {
+  const root = vscode.workspace.workspaceFolders[0].uri;
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'support/main.ana'));
+  const editor = await vscode.window.showTextDocument(doc);
+  await check('support fixture: packaged extension, semantic tokens, zero diagnostics', () => supportPreconditions(doc));
+  if (!results[0].ok) return;
+  await supportApiChecks(doc, editor);
+  await supportVisualChecks(doc, editor);
+  const radar = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'main.ana'));
+  await checkFormattedTags(radar, await vscode.window.showTextDocument(radar));
+}
+
+const MODES = { visual: runVisualOnly, persist: runPersistOnly, support: runSupportOnly };
+
 exports.run = async function () {
   try {
-    await (process.env.ANANA_HOST_VISUAL_ONLY === '1' ? runVisualOnly() : run());
+    const env = process.env;
+    const mode = env.ANANA_HOST_SUPPORT_ONLY === '1' ? 'support' : env.ANANA_HOST_PERSIST_ONLY === '1' ? 'persist' : env.ANANA_HOST_VISUAL_ONLY === '1' ? 'visual' : 'full';
+    await (MODES[mode] || run)();
   } finally {
     fs.writeFileSync(path.join(EVIDENCE, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
   }

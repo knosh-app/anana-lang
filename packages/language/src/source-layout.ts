@@ -53,6 +53,9 @@ class SourceLayout {
   private readonly compactConditionals = new Map<number, number>();
   private readonly conditionalBranches = new Set<number>();
   private readonly elseIfContinuations = new Set<number>();
+  private readonly bindingDelimiters = new Set<number>();
+  private readonly loopCommas = new Set<number>();
+  private readonly modifierLists = new Map<number, number>();
   private index = 0;
 
   constructor(private readonly source: string, parsed: ParsedSource, private readonly blankLineBeforeMarkup: boolean) {
@@ -69,7 +72,7 @@ class SourceLayout {
   }
 
   print(eol: string, options: Required<FormatOptions>): string {
-    const doc = this.sequence();
+    const { doc } = this.sequence();
     return render(doc, eol, options) + eol;
   }
 
@@ -102,7 +105,21 @@ class SourceLayout {
       const operator = this.tokens.find((token) => token.from >= node.left.to && token.to <= node.right.from && token.text === node.operator);
       if (operator) this.wordOperators.add(operator.to);
     }
-    if (node.kind === 'variable' && node.name === '.') this.leadingDots.add(node.from);
+    if (node.kind === 'variable' && node.name === '.') {
+      this.leadingDots.add(node.from);
+      if (parentKind === 'member') this.tight.add(node.from);
+    }
+    if (node.kind === 'bind' && node.bindings) {
+      const open = this.tokens.find((token) => token.from >= node.from && token.to <= node.value.from && token.text === '{');
+      if (open) this.bindingDelimiters.add(open.from);
+    }
+    if (node.kind === 'for' && node.names.length > 1) {
+      const comma = this.tokens.find((token) => token.from >= node.from && token.to <= node.collection.from && token.text === ',');
+      if (comma) this.loopCommas.add(comma.from);
+    }
+    if ((node.kind === 'load' || node.kind === 'state') && node.modifiers.length > 1) {
+      this.modifierLists.set(node.modifiers[0]!.from, node.modifiers.at(-1)!.to);
+    }
     if (node.kind === 'member' && node.property) {
       const open = this.tokens.find((token) => token.text === '[' && token.from >= node.object.to && token.to <= node.key.from);
       if (open) this.indexes.add(open.from);
@@ -189,7 +206,7 @@ class SourceLayout {
     return this.types.some((range) => range.from <= token.from && token.to <= range.to);
   }
 
-  private sequence(close?: string, end = Infinity, previous?: Piece): Doc {
+  private sequence(close?: string, end = Infinity, previous?: Piece): { doc: Doc; last?: Token } {
     const docs: Doc[] = [];
     let separated = false;
     while (this.index < this.tokens.length) {
@@ -211,7 +228,7 @@ class SourceLayout {
       previous = piece;
       separated = false;
     }
-    return docs;
+    return { doc: docs, last: previous?.last };
   }
 
   private piece(embedded = false): Piece {
@@ -219,8 +236,14 @@ class SourceLayout {
     const conditionalEnd = this.compactConditionals.get(first.from);
     if (conditionalEnd !== undefined) {
       const previous = { first, last: first, doc: first.text };
-      const body = this.sequence(undefined, conditionalEnd, previous);
+      const { doc: body } = this.sequence(undefined, conditionalEnd, previous);
       return { first, last: this.tokens[this.index - 1]!, doc: group([first.text, body]) };
+    }
+    const modifierEnd = this.modifierLists.get(first.from);
+    if (modifierEnd !== undefined) {
+      const previous = { first, last: first, doc: first.text };
+      const { doc: body, last } = this.sequence(undefined, modifierEnd, previous);
+      return { first, last: last!, doc: group([first.text, indent(body)]) };
     }
     if (first.kind === 'markup_open') return this.element(first);
     if (['(', '[', '{'].includes(first.text) || (first.text === '<' && this.inType(first))) {
@@ -231,23 +254,29 @@ class SourceLayout {
 
   private delimited(first: Token, embedded: boolean): Piece {
     const close = ({ '(': ')', '[': ']', '{': '}', '<': '>' } as Record<string, string>)[first.text]!;
-    const content = this.sequence(close);
+    const { doc: content, last: contentLast } = this.sequence(close);
     const last = this.tokens[this.index++]!;
     const empty = Array.isArray(content) && content.length === 0;
     if (empty) return { first, last, doc: first.text + last.text };
-    if (embedded) return { first, last, doc: [first.text, content, last.text] };
+    const trailingLineComment = contentLast?.kind === 'comment' && contentLast.text.startsWith('//');
+    if (embedded && !trailingLineComment) return { first, last, doc: [first.text, content, last.text] };
     if (first.text === '(' && this.markupCallbacks.has(last.to)) {
       return { first, last, doc: [first.text, content, hard, last.text] };
     }
     const spaced = first.text === '{';
     let edge: Doc = soft;
     if (spaced) edge = line;
-    if (this.multilineContainers.get(last.to)) edge = hard;
-    const body: Doc = [first.text, indent([edge, content]), edge, last.text];
+    if (this.multilineContainers.get(last.to) || trailingLineComment) edge = hard;
+    let closingEdge = edge;
+    // Generic and binding closers do not suppress the lexer's newline separators.
+    if (first.text === '<') closingEdge = '';
+    if (this.bindingDelimiters.has(first.from) && contentLast?.text !== ',') closingEdge = ' ';
+    if (trailingLineComment) closingEdge = hard;
+    const body: Doc = [first.text, indent([edge, content]), closingEdge, last.text];
     if (this.conditionalBranches.has(last.to)) return { first, last, doc: body };
     let doc = group(body);
     if (first.text === '(' && this.hangingCallbacks.has(last.to)) {
-      doc = { kind: 'choice', preferred: [first.text, content, last.text], expanded: doc };
+      doc = { kind: 'choice', preferred: [first.text, content, closingEdge, last.text], expanded: doc };
     }
     return { first, last, doc };
   }
@@ -270,11 +299,13 @@ class SourceLayout {
     const boundary = this.boundaries.get(right.from);
     if (boundary) return Array.from({ length: boundary }, () => hard);
     if (right.text === ';') return '';
+    if (this.loopCommas.has(left.from)) return ' ';
     if (left.text === ',' || left.text === ';') return line;
     if (separated) return hard;
     if (left.text === 'not' || this.wordOperators.has(left.to)) return ' ';
     if (right.text === '.' && this.leadingDots.has(right.from)) return ' ';
     if ([',', ':', ')', ']', '}', '.', '?.', '?'].includes(right.text)) return '';
+    if (this.leadingDots.has(left.from) && !this.tight.has(left.from)) return ' ';
     if (['.', '?.', '@'].includes(left.text) || this.tight.has(left.from)) return '';
     if (right.text === '(' && ['if', 'return', 'fail', 'for', 'in', 'repeat', 'async', 'wait'].includes(left.text)) return ' ';
     if (right.text === '(' && (left.kind === 'ident' || [')', ']'].includes(left.text))) return '';
@@ -329,8 +360,27 @@ class SourceLayout {
     let openingEdge: Doc = soft;
     if (wrapped) openingEdge = hard;
     const opening = group([head[0]!, indent(attributes), openingEdge, '>']);
+    const onlyChild = children.length === 1 ? children[0] : undefined;
+    if (onlyChild?.first.kind === 'markup_text') {
+      const text = this.multilineText(onlyChild.first.text);
+      if (text) return { first, last, doc: [opening, indent([hard, text]), hard, closing.join('')] };
+    }
     if (mixed || !children.length) return { first, last, doc: [opening, children.map((child) => child.doc), closing.join('')] };
     return { first, last, doc: [opening, indent(children.map((child) => [hard, child.doc])), hard, closing.join('')] };
+  }
+
+  private multilineText(raw: string): Doc | undefined {
+    const lines = raw.split(/\r\n?|\n/);
+    if (lines.length < 2) return;
+    // markupWhitespace discards indentation after a newline and trailing spaces
+    // before one. The first/last inline spaces remain part of the text value.
+    const first = lines[0]!;
+    const last = lines.at(-1)!;
+    if (/^[ \t]+[^ \t]/.test(first) || /[^ \t][ \t]+$/.test(last)) return;
+    const text = lines.map((value) => value.replace(/^[ \t]+|[ \t]+$/g, ''));
+    while (text[0] === '') text.shift();
+    while (text.at(-1) === '') text.pop();
+    return text.flatMap((value, index) => index ? [hard, value] : [value]);
   }
 }
 

@@ -4,8 +4,16 @@
       "command": "zsh .groundwork/scripts/vscode-host.sh",
       "expect": "The exact packaged VSIX activates in an isolated stock VS Code profile and its real bundled LSP serves editor operations, live diagnostics, file watching, and restart",
       "kind": "ui",
-      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", ".groundwork/scripts/vscode-host.sh", ".groundwork/scripts/vscode-host-runner.cjs"],
-      "covers": ["extension-host"],
+      "paths": [
+        "packages/language/**",
+        "packages/lsp/**",
+        "packages/vscode/**",
+        ".groundwork/scripts/vscode-host.sh",
+        ".groundwork/scripts/vscode-host-runner.cjs"
+      ],
+      "covers": [
+        "extension-host"
+      ],
       "context": {
         "hostPlatform": "macOS",
         "editor": "/Applications/Visual Studio Code.app",
@@ -31,8 +39,15 @@
       "command": "ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh",
       "expect": "The packaged extension serves real semantic tokens and rendered interpolation names differ from literal string colour in ordinary strings and markup attributes in light and dark themes, and after Format Document with tabs and blankLineBeforeMarkup the first tag follows a blank line and every opening, closing, and qualified tag-name segment renders in one colour",
       "kind": "ui",
-      "paths": ["packages/lsp/src/server.ts", "packages/vscode/**", ".groundwork/scripts/vscode-host.sh", ".groundwork/scripts/vscode-host-runner.cjs"],
-      "covers": ["interpolation-highlighting"],
+      "paths": [
+        "packages/lsp/src/server.ts",
+        "packages/vscode/**",
+        ".groundwork/scripts/vscode-host.sh",
+        ".groundwork/scripts/vscode-host-runner.cjs"
+      ],
+      "covers": [
+        "interpolation-highlighting"
+      ],
       "context": {
         "hostPlatform": "macOS",
         "editor": "/Applications/Visual Studio Code.app",
@@ -51,20 +66,112 @@
         "tags-formatted-light.png",
         "tags-formatted-dark.png"
       ]
+    },
+    "persist-modifier": {
+      "command": "ANANA_HOST_PERSIST_ONLY=1 zsh .groundwork/scripts/vscode-host.sh",
+      "expect": "In the packaged extension, state `with persist` gets a real keyword semantic token and an exact-range hover about host-backed persistence, and renders in the keyword colour in light and dark themes",
+      "kind": "ui",
+      "paths": [
+        "packages/lsp/src/server.ts",
+        "packages/vscode/syntaxes/**",
+        ".groundwork/scripts/vscode-host.sh",
+        ".groundwork/scripts/vscode-host-runner.cjs"
+      ],
+      "covers": [
+        "persist-modifier"
+      ],
+      "context": {
+        "hostPlatform": "macOS",
+        "editor": "/Applications/Visual Studio Code.app",
+        "fixture": "../anana-marketplace/extensions/budget-planner",
+        "mode": "persist-only"
+      },
+      "artifacts": [
+        "origin.txt",
+        "results.json",
+        "install.log",
+        "vscode.log",
+        "persist-hover-light.png",
+        "persist-hover-dark.png"
+      ]
+    },
+    "editor-support": {
+      "command": "ANANA_HOST_SUPPORT_ONLY=1 zsh .groundwork/scripts/vscode-host.sh",
+      "expect": "In one isolated packaged-VSIX host on a zero-diagnostic controlled fixture: contextual persist/debounce/cache/on/mount are keyword tokens and render in the `with`/`on` colour while an ordinary `persist` binding stays a variable; hovers resolve at first characters and show `name: Type` for an interpolation name without clipping; contextual, hook, interpolation, and partial/bind:/on: completions are offered, and partial/bind:/on: suggestions accepted through the real visible suggest widget and filled by typing yield the exact expected line with following attributes preserved and zero errors; debounce signature help shows Duration; interpolation names stay distinct from literals and formatted tag names stay one colour in light and dark",
+      "kind": "ui",
+      "paths": [
+        "packages/language/src/snapshot/ananascript/**",
+        "packages/lsp/src/server.ts",
+        "packages/vscode/**",
+        ".groundwork/scripts/vscode-host.sh",
+        ".groundwork/scripts/vscode-host-runner.cjs"
+      ],
+      "covers": [
+        "editor-support"
+      ],
+      "context": {
+        "hostPlatform": "macOS",
+        "editor": "/Applications/Visual Studio Code.app",
+        "fixture": "controlled support/main.ana written by vscode-host.sh (budget-planner manifest) plus release-radar for formatted tags",
+        "mode": "editor-support"
+      },
+      "artifacts": [
+        "origin.txt",
+        "results.json",
+        "install.log",
+        "vscode.log",
+        "persist-hover-light.png",
+        "persist-hover-dark.png",
+        "interpolation-hover-light.png",
+        "completion-bind-dark.png",
+        "completion-accepted-dark.png",
+        "signature-debounce-dark.png",
+        "tags-formatted-light.png",
+        "tags-formatted-dark.png"
+      ]
     }
   },
   "behaviours": {
     "extension-host": {
       "description": "The installed AnanaScript VS Code extension starts its bundled LSP and serves real editor interactions",
       "entry": "zsh .groundwork/scripts/vscode-host.sh after packaging",
-      "paths": ["packages/vscode/**", "packages/lsp/**", ".groundwork/scripts/vscode-host*"],
+      "paths": [
+        "packages/vscode/**",
+        "packages/lsp/**",
+        ".groundwork/scripts/vscode-host*"
+      ],
       "guide": ".groundwork/guides/distribution.md#actual-vs-code-host"
     },
     "interpolation-highlighting": {
       "description": "Semantic tokens preserve distinct rendered interpolation colours in strings and markup attributes",
       "entry": "ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh after packaging",
-      "paths": ["packages/lsp/src/server.ts", "packages/vscode/syntaxes/**", ".groundwork/scripts/vscode-host*"],
+      "paths": [
+        "packages/lsp/src/server.ts",
+        "packages/vscode/syntaxes/**",
+        ".groundwork/scripts/vscode-host*"
+      ],
       "guide": ".groundwork/guides/distribution.md#focused-interpolation-highlighting"
+    },
+    "persist-modifier": {
+      "description": "State `with persist` highlights as a keyword and hovers with persistence behaviour, without reserving the word",
+      "entry": "ANANA_HOST_PERSIST_ONLY=1 zsh .groundwork/scripts/vscode-host.sh after packaging",
+      "paths": [
+        "packages/lsp/src/server.ts",
+        "packages/vscode/syntaxes/**",
+        ".groundwork/scripts/vscode-host*"
+      ],
+      "guide": ".groundwork/guides/distribution.md#focused-persist-modifier"
+    },
+    "editor-support": {
+      "description": "Packaged extension renders and serves contextual keywords, hovers, completions, signature help, interpolation colour, and tag colour in a real VS Code editor",
+      "entry": "ANANA_HOST_SUPPORT_ONLY=1 zsh .groundwork/scripts/vscode-host.sh after packaging",
+      "paths": [
+        "packages/language/src/snapshot/ananascript/**",
+        "packages/lsp/src/server.ts",
+        "packages/vscode/**",
+        ".groundwork/scripts/vscode-host*"
+      ],
+      "guide": ".groundwork/guides/distribution.md#focused-editor-support"
     }
   }
 }

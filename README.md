@@ -27,7 +27,7 @@ See the [language server documentation](packages/lsp) for editor configuration a
 
 ## Install the VS Code extension
 
-Build the VSIX locally or download it from a [GitHub release](https://github.com/knosh-app/anana-lang/releases). In VS Code, run **Extensions: Install from VSIX…** and select `anana-vscode-0.1.3.vsix`.
+Build the VSIX locally or download it from a [GitHub release](https://github.com/knosh-app/anana-lang/releases). In VS Code, run **Extensions: Install from VSIX…** and select `anana-vscode-0.1.4.vsix`.
 
 The package's install helper installs its bundled VSIX. Requires VS Code 1.101 or later and the `code` command on your PATH:
 
@@ -92,13 +92,13 @@ bun run pack
 
 `bun run package` builds and packages all deliverables. Output is written to `artifacts/`:
 
-- `knosh-anana-lsp-0.1.3.tgz`
-- `knosh-anana-vscode-0.1.3.tgz`
-- `knosh-anana-lint-0.1.3.tgz`
-- `knosh-anana-fmt-0.1.3.tgz`
-- `anana-vscode-0.1.3.vsix`
+- `knosh-anana-lsp-0.1.4.tgz`
+- `knosh-anana-vscode-0.1.4.tgz`
+- `knosh-anana-lint-0.1.4.tgz`
+- `knosh-anana-fmt-0.1.4.tgz`
+- `anana-vscode-0.1.4.vsix`
 
-You can install a local npm artifact with `npm install ./artifacts/knosh-anana-lsp-0.1.3.tgz`.
+You can install a local npm artifact with `npm install ./artifacts/knosh-anana-lsp-0.1.4.tgz`.
 
 Build, pack, and consumer checks accept package selections. For a CLI-only change:
 

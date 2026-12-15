@@ -6,6 +6,12 @@ import { matcher, type Config } from './config';
 const ignored = new Set(['.git', 'node_modules', '.groundwork', 'dist', 'build', '.cache']);
 export const portable = (path: string) => path.split(sep).join('/');
 
+function exclusionRoot(path: string, cwd: string, externalRoot: string): string {
+  const fromCwd = relative(cwd, path);
+  if (fromCwd === '..' || fromCwd.startsWith(`..${sep}`) || isAbsolute(fromCwd)) return externalRoot;
+  return cwd;
+}
+
 export function hasSymlink(path: string): boolean {
   let current = path;
   while (dirname(current) !== current) {
@@ -52,11 +58,9 @@ export function discover(paths: string[], cwd: string, config: Config): Selectio
       if (hasSymlink(path)) throw new Error(`Symlink targets are excluded: ${input}`);
       if (stat.isDirectory()) {
         directories.add(path);
-        collect(path, path, () => true, matched);
+        collect(path, exclusionRoot(path, cwd, path), () => true, matched);
       } else if (stat.isFile()) {
-        const fromCwd = relative(cwd, path);
-        let root = cwd;
-        if (fromCwd === '..' || fromCwd.startsWith(`..${sep}`) || isAbsolute(fromCwd)) root = dirname(path);
+        const root = exclusionRoot(path, cwd, dirname(path));
         if (selected(path, root)) matched.add(path);
       }
     } else {
@@ -66,7 +70,7 @@ export function discover(paths: string[], cwd: string, config: Config): Selectio
       const base = resolve(scan.base || cwd);
       const accept = matcher([pattern]);
       if (hasSymlink(base)) throw new Error(`Symlink targets are excluded: ${input}`);
-      collect(base, base, candidate => accept(portable(candidate)), matched);
+      collect(base, exclusionRoot(base, cwd, base), candidate => accept(portable(candidate)), matched);
     }
     if (!matched.size) throw new Error(`No .ana files matched ${JSON.stringify(input)}. Check the path and config include/ignore patterns.`);
     for (const file of matched) files.add(file);
