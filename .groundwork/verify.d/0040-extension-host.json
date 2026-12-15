@@ -26,6 +26,29 @@
         "hover-light.png",
         "hover-dark.png"
       ]
+    },
+    "interpolation-highlighting": {
+      "command": "ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh",
+      "expect": "The packaged extension serves real semantic tokens and rendered interpolation names differ from literal string colour in ordinary strings and markup attributes in light and dark themes",
+      "kind": "ui",
+      "paths": ["packages/lsp/src/server.ts", "packages/vscode/**", ".groundwork/scripts/vscode-host.sh", ".groundwork/scripts/vscode-host-runner.cjs"],
+      "covers": ["interpolation-highlighting"],
+      "context": {
+        "hostPlatform": "macOS",
+        "editor": "/Applications/Visual Studio Code.app",
+        "fixture": "../anana-marketplace/extensions/release-radar",
+        "mode": "visual-only"
+      },
+      "artifacts": [
+        "origin.txt",
+        "results.json",
+        "install.log",
+        "vscode.log",
+        "interpolation-string-light.png",
+        "interpolation-markup-light.png",
+        "interpolation-string-dark.png",
+        "interpolation-markup-dark.png"
+      ]
     }
   },
   "behaviours": {
@@ -34,6 +57,12 @@
       "entry": "zsh .groundwork/scripts/vscode-host.sh after packaging",
       "paths": ["packages/vscode/**", "packages/lsp/**", ".groundwork/scripts/vscode-host*"],
       "guide": ".groundwork/guides/distribution.md#actual-vs-code-host"
+    },
+    "interpolation-highlighting": {
+      "description": "Semantic tokens preserve distinct rendered interpolation colours in strings and markup attributes",
+      "entry": "ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh after packaging",
+      "paths": ["packages/lsp/src/server.ts", "packages/vscode/syntaxes/**", ".groundwork/scripts/vscode-host*"],
+      "guide": ".groundwork/guides/distribution.md#focused-interpolation-highlighting"
     }
   }
 }

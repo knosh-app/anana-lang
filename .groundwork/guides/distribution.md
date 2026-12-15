@@ -6,6 +6,8 @@
 
 See [the packaging decision](../decisions/distribution-packaging.md) for workspace and distribution identities. The npm packages remain scoped; the staged VSIX uses the `knosh.anana-vscode` identity.
 
+Each public `dist/` includes the project MIT license and `THIRD_PARTY_NOTICES.txt`. The build derives third-party package identities from esbuild inputs that contribute bytes to the bundles, copies their installed LICENSE/COPYING/NOTICE texts, and sorts the output deterministically. The extension notice covers both its client and bundled server. Existing `dist/` inclusion carries these texts into npm packages and the staged VSIX.
+
 ## Packed Node consumers
 
 After packaging, run `bun run check:packages`. The driver creates an isolated consumer under `.groundwork/tmp`, installs both exact tarballs offline with lifecycle scripts disabled, checks extension JavaScript syntax with Node, and runs an initialize/shutdown protocol handshake against both the npm LSP executable and the extension's embedded server.
@@ -33,6 +35,14 @@ Inspect `origin.txt` for VSIX and bundle hashes, `install.log`, `vscode.log`, an
 Inspect all eight screenshots: `highlight-top-{light,dark}.png`, `highlight-jsx-{light,dark}.png`, `completion-{light,dark}.png`, and `hover-{light,dark}.png`. Review highlighting legibility and the actual completion/hover content rather than treating image existence as visual approval. This macOS observation does not establish Windows runtime behaviour.
 
 Groundwork executes checks in merged catalogue order. Numbered fragments keep build before protocol and packaging, the actual host check after packaging, and the independent spec review last.
+
+## Focused interpolation highlighting
+
+After packaging, `interpolation-highlighting` runs `ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh`. It uses the same isolated macOS profile and installed VSIX as the full host driver. This nonrequired local check is outside CI.
+
+The focused mode first requires the real bundled server to supply semantic tokens. It then inspects rendered editor DOM colours and requires interpolation names to differ from adjacent literal text in ordinary strings and markup attributes, in both light and dark themes. It records those observations in `results.json` and captures `interpolation-{string,markup}-{light,dark}.png`, plus the usual origin hashes and install/editor logs.
+
+Use this check for the affected visual correction without repeating the full host functional journey. Inspect all four screenshots. A caller may set `ANANA_HOST_REJECT_SHA` for one run to reject a known stale VSIX; the permanent check does not pin an old artifact hash.
 
 ## Local publish
 

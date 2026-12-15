@@ -13,7 +13,7 @@ The language engine is bundled into both public packages. Consumers do not need 
 
 ## Use the language server
 
-Requires Node.js 22 or later. After the npm release is published:
+Requires Node.js 22 or later:
 
 ```sh
 npm install --global @knosh/anana-lsp
@@ -26,7 +26,7 @@ See the [language server documentation](packages/lsp) for editor configuration a
 
 Build the VSIX locally or download it from a [GitHub release](https://github.com/knosh-app/anana-lang/releases). In VS Code, run **Extensions: Install from VSIX…** and select `anana-vscode-0.1.0.vsix`.
 
-After the npm release is published, the package's install helper can install its bundled VSIX. Requires VS Code 1.101 or later and the `code` command on your PATH:
+The package's install helper installs its bundled VSIX. Requires VS Code 1.101 or later and the `code` command on your PATH:
 
 ```sh
 npx @knosh/anana-vscode install

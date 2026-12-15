@@ -33,6 +33,12 @@ print '{"name":"anana-host-runner","publisher":"local","version":"0.0.0","engine
   print "dist_server_sha256: $(unzip -p $VSIX extension/dist/server.cjs | shasum -a 256 | cut -d' ' -f1)"
   print "dist_extension_sha256: $(unzip -p $VSIX extension/dist/extension.cjs | shasum -a 256 | cut -d' ' -f1)"
 } > $EVIDENCE/origin.txt
+VSIX_SHA=$(shasum -a 256 $VSIX | cut -d' ' -f1)
+if [[ -n ${ANANA_HOST_REJECT_SHA:-} && $VSIX_SHA == $ANANA_HOST_REJECT_SHA ]]; then
+  echo "VSIX $VSIX_SHA is the rejected stale artifact; rebuild and repack first" | tee -a $EVIDENCE/origin.txt >&2
+  exit 3
+fi
+print "mode: ${ANANA_HOST_VISUAL_ONLY:+visual-only}" >> $EVIDENCE/origin.txt
 "$CODE_CLI" --user-data-dir $T/ud --extensions-dir $T/ext --install-extension $VSIX --force \
   > $EVIDENCE/install.log 2>&1
 mkdir -p $T/ud/User

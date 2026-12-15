@@ -218,8 +218,24 @@ connection.languages.semanticTokens.on((params) => {
   if (!ctx) return builder.build();
   const parsed = ctx.project.parsed.get(ctx.path)!;
   const spans: { range: SourceRange; type: string; modifiers: number }[] = parsed.comments.map((range) => ({ range, type: 'comment', modifiers: 0 }));
+  // The parser lowers interpolation to concatenations starting at the opening quote.
+  // Keep the surrounding text lexical, and emit only embedded symbol identities.
+  const concatenations = [...ctx.project.facts.expressions.values()]
+    .map((fact) => fact.node)
+    .filter((node) => node.path === ctx.path && node.kind === 'binary' && node.operator === '+');
   for (const token of parsed.tokens) {
     if (token.kind === 'eof' || token.kind === 'semi' || token.to <= token.from) continue;
+    if (token.kind === 'string' && concatenations.some((node) => node.from === token.from && node.to <= token.to)) {
+      for (const occurrence of ctx.project.occurrences) {
+        if (occurrence.path !== ctx.path || occurrence.from <= token.from || occurrence.to > token.to) continue;
+        if (ctx.project.at(ctx.path, occurrence.from) !== occurrence) continue;
+        const symbol = ctx.project.symbols.get(occurrence.symbol);
+        if (!symbol) continue;
+        const modifiers = Number(!!occurrence.declaration) | (Number(!!occurrence.write) << 1);
+        spans.push({ range: occurrence, type: symbol.kind, modifiers });
+      }
+      continue;
+    }
     const occurrence = ctx.project.at(ctx.path, token.from);
     const symbol = occurrence ? ctx.project.symbols.get(occurrence.symbol) : undefined;
     let type: string | undefined = symbol?.kind;

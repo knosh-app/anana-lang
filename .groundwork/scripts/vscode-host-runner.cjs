@@ -56,26 +56,60 @@ async function provide(command, ...args) {
 const hoverText = (hovers) =>
   hovers.flatMap((h) => h.contents).map((c) => (typeof c === 'string' ? c : c.value)).join('\n');
 
-async function screenshot(name) {
+async function cdp(method, params) {
   const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
   const page = targets.find((t) => t.type === 'page' && t.url.includes('workbench'));
   assert.ok(page, 'Workbench CDP target not found');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  const data = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('CDP screenshot timeout')), TIMEOUT);
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(m.data);
-      if (msg.id !== 1) return;
-      clearTimeout(timer);
-      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result.data);
-    };
-    ws.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params: { format: 'png' } }));
-  });
-  ws.close();
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`CDP ${method} timeout`)), TIMEOUT);
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(m.data);
+        if (msg.id !== 1) return;
+        clearTimeout(timer);
+        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+      };
+      ws.send(JSON.stringify({ id: 1, method, params }));
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+async function screenshot(name) {
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
   const file = path.join(EVIDENCE, `${name}.png`);
   fs.writeFileSync(file, Buffer.from(data, 'base64'));
   return file;
+}
+
+// Rendered token spans [text, computed colour] of the visible editor line containing `needle`.
+async function lineColors(needle) {
+  const expression = `(() => {
+    const line = [...document.querySelectorAll('.monaco-editor .view-line')]
+      .find((l) => l.textContent.replace(/\\u00a0/g, ' ').includes(${JSON.stringify(needle)}));
+    return line ? [...line.querySelectorAll('span > span')]
+      .map((s) => [s.textContent.replace(/\\u00a0/g, ' '), getComputedStyle(s).color]) : null;
+  })()`;
+  const { result } = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+  return result.value;
+}
+
+const spanColor = (spans, text) => (spans.find(([t]) => t.includes(text)) || [])[1];
+
+// Polls the DOM until semantic tokens have painted the interpolated name differently from the literal.
+async function waitForDistinctInterpolation(needle, literal, name) {
+  const deadline = Date.now() + TIMEOUT;
+  for (;;) {
+    const spans = await lineColors(needle);
+    const literalColor = spans && spanColor(spans, literal);
+    const nameColor = spans && (spans.find(([t]) => t.replace(/[{}]/g, '').trim() === name) || [])[1];
+    if (literalColor && nameColor && literalColor !== nameColor) return { literalColor, nameColor, spans };
+    if (Date.now() > deadline) throw new Error(`Interpolation not distinct on "${needle}": ${JSON.stringify(spans)}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }
 
 async function setTheme(theme) {
@@ -211,9 +245,51 @@ async function run() {
   });
 }
 
+const INTERPOLATION_CASES = [
+  { tag: 'string', needle: 'repos/{name}/', literal: 'repos/', name: 'name' },
+  { tag: 'markup', needle: 'description="Check that {name}', literal: 'Check that', name: 'name' },
+];
+
+async function runVisualOnly() {
+  const mainUri = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'main.ana');
+  let doc;
+  let editor;
+
+  await check('packaged extension installed, active, and serving semantic tokens', async () => {
+    const ext = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(ext, `${EXTENSION_ID} not installed`);
+    assert.ok(ext.extensionPath.startsWith(EXT_DIR), `Not from isolated VSIX install: ${ext.extensionPath}`);
+    doc = await vscode.workspace.openTextDocument(mainUri);
+    editor = await vscode.window.showTextDocument(doc);
+    assert.equal(doc.languageId, 'ananascript');
+    await ext.activate();
+    assert.ok(ext.isActive, 'extension not active after activate()');
+    const tokens = await provide('vscode.provideDocumentSemanticTokens', mainUri);
+    assert.ok(tokens && tokens.data.length > 0, 'server returned no semantic tokens');
+    return { extensionPath: ext.extensionPath, semanticTokenInts: tokens.data.length };
+  });
+  if (!editor) return;
+
+  for (const [theme, mode] of [['Default Light Modern', 'light'], ['Default Dark Modern', 'dark']]) {
+    for (const { tag, needle, literal, name } of INTERPOLATION_CASES) {
+      await check(`interpolation distinct: ${tag} ${mode}`, async () => {
+        await setTheme(theme);
+        const pos = positionOf(doc, needle);
+        editor.selection = new vscode.Selection(pos.line, 0, pos.line, 0);
+        editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+        try {
+          return await waitForDistinctInterpolation(needle, literal, name);
+        } finally {
+          await screenshot(`interpolation-${tag}-${mode}`);
+        }
+      });
+    }
+  }
+}
+
 exports.run = async function () {
   try {
-    await run();
+    await (process.env.ANANA_HOST_VISUAL_ONLY === '1' ? runVisualOnly() : run());
   } finally {
     fs.writeFileSync(path.join(EVIDENCE, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
   }

@@ -132,6 +132,33 @@ try {
   check(symbols.some((symbol: any) => symbol.name === 'run'), 'Document symbols include actions');
   const tokens = await client.request('textDocument/semanticTokens/full', { textDocument: { uri } });
   check(tokens.data.length > 0 && tokens.data.length % 5 === 0, 'Semantic tokens use valid five-integer entries');
+  const templateURI = 'untitled:interpolation.ana';
+  const template = `let ui = @import("core.ui")
+let name = "World"
+let url = "https://example.test/{name}"
+scene Preview {
+  view { <ui.Panel title="Hello {name}" /> }
+}`;
+  client.notify('textDocument/didOpen', { textDocument: { uri: templateURI, languageId: 'ananascript', version: 1, text: template } });
+  const templateTokens = await client.request('textDocument/semanticTokens/full', { textDocument: { uri: templateURI } });
+  const templateSpans: { line: number; start: number; end: number; type: string }[] = [];
+  const legend = initialized.capabilities.semanticTokensProvider.legend.tokenTypes;
+  let tokenLine = 0;
+  let tokenCharacter = 0;
+  for (let index = 0; index < templateTokens.data.length; index += 5) {
+    const [deltaLine, deltaCharacter, length, type] = templateTokens.data.slice(index, index + 4);
+    tokenLine += deltaLine;
+    if (deltaLine) tokenCharacter = 0;
+    tokenCharacter += deltaCharacter;
+    templateSpans.push({ line: tokenLine, start: tokenCharacter, end: tokenCharacter + length, type: legend[type] });
+  }
+  const embeddedNames = [template.indexOf('{name}') + 1, template.lastIndexOf('{name}') + 1];
+  check(embeddedNames.every((offset) => {
+    const at = position(template, offset);
+    const matches = templateSpans.filter((span) => span.line === at.line && span.start <= at.character && span.end > at.character);
+    return matches.length === 1 && matches[0]!.type === 'variable' && matches[0]!.start === at.character && matches[0]!.end === at.character + 'name'.length;
+  }), 'URL and quoted markup interpolation names have precise variable tokens without a covering string token');
+  client.notify('textDocument/didClose', { textDocument: { uri: templateURI } });
   const folding = await client.request('textDocument/foldingRange', { textDocument: { uri } });
   check(folding.some((fold: any) => fold.startLine === 1 && fold.endLine === 4), 'Folding covers the action body');
   const changed = source + '\nlet emoji = "🍍"; unknown_name';
