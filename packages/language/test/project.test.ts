@@ -278,10 +278,43 @@ ${unit}}
   expect(formatDocument(expected, undefined, options)).toBe(expected);
 });
 
-test('formatting reports invalid indentation widths clearly', () => {
+test.each([
+  ['<ui.Text value={title}/>', '    <ui.Text value={title} />'],
+  ['<ui.Text value={title}/>\n<ui.Text value="Done"/>', '    <ui.Text value={title} />\n    <ui.Text value="Done" />'],
+  ['<><ui.Text value={title}/><ui.Text value="Done"/></>', '    <>\n      <ui.Text value={title} />\n      <ui.Text value="Done" />\n    </>'],
+])('formatting optionally separates view code from root markup: %s', (markup, expectedMarkup) => {
+  const source = `let ui=@import("core.ui")
+scene Example {
+view {
+let title="Ready" // Keep calculation.
+// Show the result.
+${markup}
+}
+}`;
+  const expected = `let ui = @import("core.ui")
+
+scene Example {
+  view {
+    let title = "Ready" // Keep calculation.
+
+    // Show the result.
+${expectedMarkup}
+  }
+}
+`;
+  const options = { blankLineBeforeMarkup: true };
+  expect(formatDocument(source)).toBe(expected.replace('calculation.\n\n', 'calculation.\n'));
+  expect(formatDocument(source, undefined, options)).toBe(expected);
+  expect(formatDocument(expected, undefined, options)).toBe(expected);
+  expect(formatDocument(expected, undefined, { blankLineBeforeMarkup: false })).toBe(expected);
+});
+
+test('formatting reports invalid options clearly', () => {
   for (const tabWidth of [0, -1, 1.5, Infinity, NaN]) {
     expect(() => formatDocument('let value = 1', undefined, { tabWidth })).toThrow('tabWidth must be a positive integer.');
   }
+  expect(() => formatDocument('let value = 1', undefined, { blankLineBeforeMarkup: 'yes' } as unknown as FormatOptions))
+    .toThrow('blankLineBeforeMarkup must be a boolean.');
 });
 
 test('formatting quotes only supported escapes and preserves raw control values', () => {

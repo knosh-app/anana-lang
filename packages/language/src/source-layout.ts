@@ -5,6 +5,7 @@ type ParsedSource = ReturnType<typeof parseScriptForAuthoring>;
 export type FormatOptions = {
   readonly useTabs?: boolean;
   readonly tabWidth?: number;
+  readonly blankLineBeforeMarkup?: boolean;
 };
 
 type Token = ScriptToken | (SourceRange & { kind: 'comment'; text: string });
@@ -31,15 +32,16 @@ export function layoutSource(
   source: string,
   parsed: ParsedSource,
   eol: string,
-  options: Required<FormatOptions> = { useTabs: false, tabWidth: 2 },
+  options: Required<FormatOptions> = { useTabs: false, tabWidth: 2, blankLineBeforeMarkup: false },
 ): string {
-  return new SourceLayout(source, parsed).print(eol, options);
+  return new SourceLayout(source, parsed, options.blankLineBeforeMarkup).print(eol, options);
 }
 
 class SourceLayout {
   private readonly tokens: Token[];
   private readonly multilineContainers = new Map<number, boolean>();
   private readonly boundaries = new Map<number, number>();
+  private readonly markupSeparators = new Set<number>();
   private readonly types: SourceRange[];
   private readonly tight = new Set<number>();
   private readonly wordOperators = new Set<number>();
@@ -53,7 +55,7 @@ class SourceLayout {
   private readonly elseIfContinuations = new Set<number>();
   private index = 0;
 
-  constructor(private readonly source: string, parsed: ParsedSource) {
+  constructor(private readonly source: string, parsed: ParsedSource, private readonly blankLineBeforeMarkup: boolean) {
     this.tokens = [
       ...parsed.tokens.filter((token) => token.kind !== 'eof'),
       ...parsed.comments.map((range): Token => {
@@ -87,6 +89,7 @@ class SourceLayout {
     if (node.kind === 'scene') this.statements(node.items, true);
     if (node.kind === 'block' && parentKind !== 'program' && parentKind !== 'module') {
       this.statements(node.steps, false);
+      if (parentKind === 'view' && this.blankLineBeforeMarkup) this.separateViewMarkup(node.steps);
       const force = node.steps.length > 1 || this.multiline(node);
       this.multilineContainers.set(node.to, force);
     }
@@ -156,6 +159,26 @@ class SourceLayout {
       if (/\n\s*\n/.test(this.source.slice(previous.to, current.from))) lines = 2;
       this.boundaries.set(current.from, lines);
     }
+  }
+
+  private separateViewMarkup(steps: Step[]): void {
+    const index = steps.findIndex((step) => step.kind === 'expression' && step.value.kind === 'element');
+    const previous = steps[index - 1];
+    const markup = steps[index];
+    if (!previous || !markup) return;
+    // Keep trailing comments with code and standalone leading comments with markup.
+    const comments = this.tokens.filter((token) => token.kind === 'comment'
+      && token.from >= previous.to && token.to <= markup.from);
+    let end = previous.to;
+    let separator = markup.from;
+    for (const comment of comments) {
+      const gap = this.source.slice(end, comment.from);
+      if (/\n\s*\n/.test(gap)) return;
+      if (separator === markup.from && /[\r\n]/.test(gap)) separator = comment.from;
+      end = comment.to;
+    }
+    if (/\n\s*\n/.test(this.source.slice(end, markup.from))) return;
+    this.markupSeparators.add(separator);
   }
 
   private multiline(range: SourceRange): boolean {
@@ -232,6 +255,7 @@ class SourceLayout {
   private gap(previous: Piece, next: Piece, separated: boolean): Doc {
     const left = previous.last;
     const right = next.first;
+    if (this.markupSeparators.has(right.from)) return [hard, hard];
     const sourceGap = this.source.slice(left.to, right.from);
     const blankLine = /\n\s*\n/.test(sourceGap);
     if (left.kind === 'comment' && (left.text.startsWith('//') || /[\r\n]/.test(sourceGap))) {

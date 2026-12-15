@@ -6,7 +6,7 @@ import {
   type InitializeResult, type Range, type Location, type DocumentSymbol, type CompletionItem,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { formatDocument, scriptKeywords, type NamedSymbol, type SourceRange } from '@anana/language';
+import { formatDocument, scriptKeywords, type NamedSymbol, type ParsedFile, type SourceRange } from '@anana/language';
 import { Workspace, type ProjectState } from './workspace';
 import { version } from '../package.json';
 
@@ -187,9 +187,14 @@ connection.onDocumentFormatting((params) => {
   if (!ctx) return [];
   try {
     const source = ctx.document.getText();
+    const blankLineBeforeMarkup = params.options.blankLineBeforeMarkup;
+    if (blankLineBeforeMarkup !== undefined && typeof blankLineBeforeMarkup !== 'boolean') {
+      throw new RangeError('blankLineBeforeMarkup must be a boolean.');
+    }
     const formatted = formatDocument(source, { ...ctx.project.sources, entry: ctx.path }, {
       useTabs: !params.options.insertSpaces,
       tabWidth: params.options.tabSize,
+      blankLineBeforeMarkup,
     });
     if (formatted === source) return [];
     return [{ range: range(ctx.document, { from: 0, to: source.length }), newText: formatted }];
@@ -216,6 +221,25 @@ connection.onFoldingRanges((params) => {
   }
   return [...unique.values()];
 });
+function markupTagNames(parsed: ParsedFile): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  const walk = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { value.forEach(walk); return; }
+    const node = value as Record<string, any>;
+    if (node.kind === 'element' && node.tag && node.tagRange) ranges.push(node.tagRange);
+    Object.values(node).forEach(walk);
+  };
+  walk(parsed.program);
+  const { tokens } = parsed;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i]!.kind !== 'markup_close') continue;
+    let end = i + 1;
+    while (tokens[end] && (tokens[end]!.kind === 'ident' || tokens[end]!.text === '.')) end++;
+    if (end > i + 1) ranges.push({ from: tokens[i + 1]!.from, to: tokens[end - 1]!.to });
+  }
+  return ranges;
+}
 connection.languages.semanticTokens.on((params) => {
   const ctx = context(params.textDocument.uri);
   const builder = new SemanticTokensBuilder();
@@ -227,8 +251,11 @@ connection.languages.semanticTokens.on((params) => {
   const concatenations = [...ctx.project.facts.expressions.values()]
     .map((fact) => fact.node)
     .filter((node) => node.path === ctx.path && node.kind === 'binary' && node.operator === '+');
+  const tagNames = markupTagNames(parsed);
   for (const token of parsed.tokens) {
     if (token.kind === 'eof' || token.kind === 'semi' || token.to <= token.from) continue;
+    // Tag names keep the grammar's entity.name.tag scope; symbol kinds would recolour them per segment.
+    if (tagNames.some((range) => token.from >= range.from && token.to <= range.to)) continue;
     if (token.kind === 'string' && concatenations.some((node) => node.from === token.from && node.to <= token.to)) {
       for (const occurrence of ctx.project.occurrences) {
         if (occurrence.path !== ctx.path || occurrence.from <= token.from || occurrence.to > token.to) continue;

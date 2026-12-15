@@ -45,6 +45,7 @@ async function fmt(args: string[]): Promise<number> {
   const formatOptions: FormatOptions = {
     useTabs: options.useTabs ?? config.format?.useTabs,
     tabWidth: options.tabWidth ?? config.format?.tabWidth,
+    blankLineBeforeMarkup: config.format?.blankLineBeforeMarkup,
   };
   if (options.stdin) {
     const target = stdinTarget(cwd, options.stdinFilepath);

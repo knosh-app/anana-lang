@@ -285,6 +285,66 @@ async function runVisualOnly() {
       });
     }
   }
+  await checkFormattedTags(doc, editor);
+}
+
+const TAG_LINES = ['<Detail title=', '<Detail.Meta>', '<Detail.Meta.Label title="Tag"', '</Detail.Meta>'];
+
+// Polls until every rendered span overlapping a tag name on the tag lines shares one colour.
+async function waitForUniformTags() {
+  const deadline = Date.now() + TIMEOUT;
+  for (;;) {
+    const lines = await Promise.all(TAG_LINES.map(lineColors));
+    const colors = lines.flatMap((spans, i) => tagNameColors(spans || [], TAG_LINES[i]));
+    const unique = [...new Set(colors)];
+    if (lines.every(Boolean) && colors.length >= TAG_LINES.length && unique.length === 1) return { tagColor: unique[0], spans: colors.length };
+    if (Date.now() > deadline) throw new Error(`Tag colours not uniform: ${JSON.stringify(lines)}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+// Colours of spans overlapping the tag name that follows `<` or `</` in `needle`.
+function tagNameColors(spans, needle) {
+  const text = spans.map(([t]) => t).join('');
+  const match = /<\/?([A-Za-z_][\w.]*)/.exec(text.slice(text.indexOf(needle)));
+  if (text.indexOf(needle) < 0 || !match) return [];
+  const from = text.indexOf(needle) + match.index + match[0].length - match[1].length;
+  const to = from + match[1].length;
+  let offset = 0;
+  return spans.flatMap(([t, color]) => {
+    const start = offset;
+    offset += t.length;
+    return start < to && offset > from && t.slice(Math.max(from - start, 0), to - start).replace(/\./g, '') ? [color] : [];
+  });
+}
+
+async function checkFormattedTags(doc, editor) {
+  const scope = { languageId: 'ananascript' };
+  await check('format document: tabs and blank line before markup', async () => {
+    const editorConfig = vscode.workspace.getConfiguration('editor', scope);
+    await editorConfig.update('insertSpaces', false, vscode.ConfigurationTarget.Workspace, true);
+    await editorConfig.update('tabSize', 4, vscode.ConfigurationTarget.Workspace, true);
+    await editorConfig.update('detectIndentation', false, vscode.ConfigurationTarget.Workspace, true);
+    await vscode.workspace.getConfiguration('ananascript').update('format.blankLineBeforeMarkup', true, vscode.ConfigurationTarget.Workspace);
+    editor.options = { insertSpaces: false, tabSize: 4 };
+    await vscode.commands.executeCommand('editor.action.formatDocument');
+    const text = doc.getText();
+    assert.match(text, /\n\t+let page = saved\n\n\t+<Detail title=/, 'no blank line between last let and first tag');
+    assert.doesNotMatch(text, /\n {2,}<Detail/, 'tag lines are not tab-indented');
+    return { blankLineBeforeMarkup: true };
+  });
+  for (const [theme, mode] of [['Default Light Modern', 'light'], ['Default Dark Modern', 'dark']]) {
+    await check(`qualified tag colours uniform after format: ${mode}`, async () => {
+      await setTheme(theme);
+      const pos = positionOf(doc, '<Detail.Meta>');
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+      try {
+        return await waitForUniformTags();
+      } finally {
+        await screenshot(`tags-formatted-${mode}`);
+      }
+    });
+  }
 }
 
 exports.run = async function () {

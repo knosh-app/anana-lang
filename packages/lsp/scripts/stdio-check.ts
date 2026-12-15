@@ -132,6 +132,15 @@ try {
   check(formattedSpaces.length === 1 && /\n {4}if true\b/.test(formattedSpaces[0].newText), 'Formatting uses the editor four-space indentation setting');
   const formattedTabs = await client.request('textDocument/formatting', { textDocument: { uri }, options: { tabSize: 4, insertSpaces: false } });
   check(formattedTabs.length === 1 && /\n\tif true\b/.test(formattedTabs[0].newText), 'Formatting uses the editor tab indentation setting');
+  const viewURI = 'untitled:view-spacing.ana';
+  const viewSource = 'let ui=@import("core.ui")\nscene Example { view { let title="Ready"; <ui.Text value={title}/> } }';
+  client.notify('textDocument/didOpen', { textDocument: { uri: viewURI, languageId: 'ananascript', version: 1, text: viewSource } });
+  const spacedView = await client.request('textDocument/formatting', {
+    textDocument: { uri: viewURI }, options: { tabSize: 4, insertSpaces: false, blankLineBeforeMarkup: true },
+  });
+  check(spacedView.length === 1 && spacedView[0].newText === 'let ui = @import("core.ui")\n\nscene Example {\n\tview {\n\t\tlet title = "Ready";\n\n\t\t<ui.Text value={title} />\n\t}\n}\n',
+    'Formatting forwards custom view markup spacing while retaining editor tab indentation');
+  client.notify('textDocument/didClose', { textDocument: { uri: viewURI } });
   const symbols = await client.request('textDocument/documentSymbol', { textDocument: { uri } });
   check(symbols.some((symbol: any) => symbol.name === 'run'), 'Document symbols include actions');
   const tokens = await client.request('textDocument/semanticTokens/full', { textDocument: { uri } });
@@ -141,7 +150,7 @@ try {
 let name = "World"
 let url = "https://example.test/{name}"
 scene Preview {
-  view { <ui.Panel title="Hello {name}" /> }
+  view { <ui.Panel title="Hello {name}"></ui.Panel> }
 }`;
   client.notify('textDocument/didOpen', { textDocument: { uri: templateURI, languageId: 'ananascript', version: 1, text: template } });
   const templateTokens = await client.request('textDocument/semanticTokens/full', { textDocument: { uri: templateURI } });
@@ -162,6 +171,11 @@ scene Preview {
     const matches = templateSpans.filter((span) => span.line === at.line && span.start <= at.character && span.end > at.character);
     return matches.length === 1 && matches[0]!.type === 'variable' && matches[0]!.start === at.character && matches[0]!.end === at.character + 'name'.length;
   }), 'URL and quoted markup interpolation names have precise variable tokens without a covering string token');
+  const tagOffsets = [template.indexOf('ui.Panel'), template.lastIndexOf('ui.Panel')].flatMap((offset) => [offset, offset + 3]);
+  check(tagOffsets.every((offset) => {
+    const at = position(template, offset);
+    return !templateSpans.some((span) => span.line === at.line && span.start <= at.character && span.end > at.character);
+  }), 'Opening and closing qualified tag names keep their grammar tag scope without semantic tokens');
   client.notify('textDocument/didClose', { textDocument: { uri: templateURI } });
   const folding = await client.request('textDocument/foldingRange', { textDocument: { uri } });
   check(folding.some((fold: any) => fold.startLine === 1 && fold.endLine === 4), 'Folding covers the action body');

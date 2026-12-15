@@ -22,6 +22,8 @@ These are authoring checks against the extracted engine. They do not execute the
 
 The CLI resolves indentation per field from explicit flags, then `anana.config.json` `format.useTabs` and `format.tabWidth`, then the shared defaults of spaces and width 2. Editor formatting uses `insertSpaces` and `tabSize` from the LSP request instead of CLI config. The [CLI decision](../decisions/command-line-tools.md) records this boundary; the [CLI journey](distribution.md#cli-contract-journey) checks config and flag precedence.
 
+`FormatOptions.blankLineBeforeMarkup` is an optional boolean, default false. It inserts a missing blank line before the first root markup expression following code in a view block. Focused formatter cases cover single tags, sibling tags, explicit fragments, trailing/leading comments, authored spacing, idempotence and option validation. CLI config exposes `format.blankLineBeforeMarkup`; VS Code forwards `ananascript.format.blankLineBeforeMarkup` as a custom LSP formatting option.
+
 ## Project discovery
 
 Entry: `Workspace` in `packages/lsp/src/workspace.ts`.
@@ -70,6 +72,6 @@ The judge obtains the reviewed-source fingerprint with `bun .groundwork/scripts/
 
 Build first, then run `bun packages/lsp/scripts/stdio-check.ts`. The driver starts `packages/lsp/dist/server.cjs` with Node against isolated `.ana` files. It exercises initialization, completion, hover, signature help, definition, references, cross-file and shadowed rename, formatting, symbols, semantic tokens, folding, changed-document UTF-16 diagnostics, filesystem changes and deletion, shutdown, and Node IPC initialization.
 
-Formatting assertions request four spaces and tabs through `insertSpaces` and `tabSize`, then inspect the returned source indentation. The server maps these values directly to the shared formatter's `useTabs` and `tabWidth` options.
+Formatting assertions request four spaces and tabs through `insertSpaces` and `tabSize`, then inspect the returned source indentation. The server maps these values directly to the shared formatter's `useTabs` and `tabWidth` options. An untitled scene also requests `blankLineBeforeMarkup: true` and checks the complete result, including the blank line and editor-selected tabs.
 
 The driver writes `lsp-journey.json` in `GROUNDWORK_EVIDENCE_DIR` with the server path and asserted observations. Groundwork also retains its command output. The release plan binds both build and protocol checks so the protocol journey follows the build. Inspect that evidence separately from workspace API tests and [packed-consumer startup checks](distribution.md#packed-node-consumers).

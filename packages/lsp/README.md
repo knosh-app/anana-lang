@@ -19,6 +19,8 @@ Use the language ID `ananascript` for `.ana` files. The bundled VS Code client u
 
 Navigation uses lexical declaration identity and the compiler's type/module graph. Built-in APIs have hover and completion metadata but no editable source definition. Rename rejects invalid identifiers and binding capture. Formatting lays out the original source tokens while preserving authored syntax, literal values, comments, and the document's line-ending style, including CRLF. It respects the editor's LSP `insertSpaces` and `tabSize` settings. CLI configuration does not override editor settings.
 
+Clients can send the custom boolean `blankLineBeforeMarkup` in `textDocument/formatting` options. Set it to `true` to insert a blank line between preceding code and root markup inside `view { ... }`. It defaults to `false`; existing blank lines are preserved with either value. VS Code forwards its `ananascript.format.blankLineBeforeMarkup` setting through this option.
+
 ## Projects
 
 The nearest `manifest.json` that passes Anana's extension manifest schema defines an extension project. Its entry is always `main.ana`. Each project includes every `.ana` file recursively, excluding nested extension projects, symlinks, and build/dependency directories. An unrelated or invalid JSON manifest does not create an extension boundary. Each directory under a marketplace monorepo therefore remains a separate project.

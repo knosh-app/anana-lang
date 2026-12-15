@@ -29,7 +29,7 @@
     },
     "interpolation-highlighting": {
       "command": "ANANA_HOST_VISUAL_ONLY=1 zsh .groundwork/scripts/vscode-host.sh",
-      "expect": "The packaged extension serves real semantic tokens and rendered interpolation names differ from literal string colour in ordinary strings and markup attributes in light and dark themes",
+      "expect": "The packaged extension serves real semantic tokens and rendered interpolation names differ from literal string colour in ordinary strings and markup attributes in light and dark themes, and after Format Document with tabs and blankLineBeforeMarkup the first tag follows a blank line and every opening, closing, and qualified tag-name segment renders in one colour",
       "kind": "ui",
       "paths": ["packages/lsp/src/server.ts", "packages/vscode/**", ".groundwork/scripts/vscode-host.sh", ".groundwork/scripts/vscode-host-runner.cjs"],
       "covers": ["interpolation-highlighting"],
@@ -47,7 +47,9 @@
         "interpolation-string-light.png",
         "interpolation-markup-light.png",
         "interpolation-string-dark.png",
-        "interpolation-markup-dark.png"
+        "interpolation-markup-dark.png",
+        "tags-formatted-light.png",
+        "tags-formatted-dark.png"
       ]
     }
   },

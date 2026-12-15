@@ -24,15 +24,18 @@ function knownKeys(value: Record<string, unknown>, keys: string[], label: string
 function formatOptions(value: unknown): FormatOptions | undefined {
   if (value === undefined) return;
   const format = object(value, 'format');
-  knownKeys(format, ['useTabs', 'tabWidth'], 'format');
-  const { useTabs, tabWidth } = format;
+  knownKeys(format, ['useTabs', 'tabWidth', 'blankLineBeforeMarkup'], 'format');
+  const { useTabs, tabWidth, blankLineBeforeMarkup } = format;
   if (useTabs !== undefined && typeof useTabs !== 'boolean') {
     throw new Error('format.useTabs must be a boolean.');
   }
   if (tabWidth !== undefined && (typeof tabWidth !== 'number' || !Number.isSafeInteger(tabWidth) || tabWidth < 1)) {
     throw new Error('format.tabWidth must be a positive safe integer.');
   }
-  return { useTabs, tabWidth };
+  if (blankLineBeforeMarkup !== undefined && typeof blankLineBeforeMarkup !== 'boolean') {
+    throw new Error('format.blankLineBeforeMarkup must be a boolean.');
+  }
+  return { useTabs, tabWidth, blankLineBeforeMarkup };
 }
 
 export function matcher(patterns: string[]): (path: string) => boolean {

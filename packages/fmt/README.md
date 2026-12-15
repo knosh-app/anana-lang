@@ -36,17 +36,19 @@ The tool searches upward from the current directory for `anana.config.json`. `--
   "include": ["**/*.ana"],
   "ignore": ["fixtures/**"],
   "lint": { "maxWarnings": 0 },
-  "format": { "useTabs": false, "tabWidth": 2 }
+  "format": { "useTabs": false, "tabWidth": 2, "blankLineBeforeMarkup": false }
 }
 ```
 
 Both CLIs share this config. The optional `lint.maxWarnings` field affects only `anana-lint`. `include` defaults to `["**/*.ana"]` and `ignore` to `[]`. Patterns use forward slashes and resolve from the config directory, or from the current directory when no config exists. Use `ignore` for exclusions rather than leading `!` patterns. Explicit CLI paths resolve from the current directory. Config filters narrow those targets too. The default include accepts explicit `.ana` files outside the current directory.
 
-The optional `format` object affects only `anana-fmt`. `useTabs` must be a boolean and `tabWidth` must be a positive safe integer. Both fields are optional. The defaults are spaces with width 2. With spaces, `tabWidth` sets the number of spaces per indentation level. With tabs, each level uses one tab; the tab's displayed width is controlled by the editor.
+The optional `format` object affects only `anana-fmt`. All fields are optional. `useTabs` must be a boolean and `tabWidth` must be a positive safe integer. The defaults are spaces with width 2. With spaces, `tabWidth` sets the number of spaces per indentation level. With tabs, each level uses one tab; the tab's displayed width is controlled by the editor.
+
+Set `blankLineBeforeMarkup` to `true` to insert a blank line between preceding code and the first root markup expression inside `view { ... }`. Leading markup comments stay with the markup. Sibling tags keep their normal spacing. The default is `false`; existing blank lines are preserved with either value.
 
 CLI flags override config values individually for both files and stdin. For example, `anana-fmt --write --use-spaces --tab-width 4 .` uses four spaces even when config selects tabs. Without a CLI override, the config value applies; without either, the shared formatter default applies.
 
-Editor formatting uses the editor's `insertSpaces` and `tabSize` settings sent through the language server protocol. It does not read `anana.config.json`. Set editor indentation to match the CLI config when you want the same output.
+Editor formatting uses the editor's `insertSpaces` and `tabSize` settings sent through the language server protocol. It does not read `anana.config.json`. Set editor indentation to match the CLI config when you want the same output. In VS Code, enable `ananascript.format.blankLineBeforeMarkup` for the same view spacing. Other LSP clients can send the boolean `blankLineBeforeMarkup` in their formatting request options.
 
 Discovery excludes `.git`, `node_modules`, `.groundwork`, `dist`, `build`, `.cache`, and symlinks. It formats selected `.ana` files only. Imported dependencies remain available for source validation but are not written unless selected. Missing paths, excluded explicit files, and inputs with no matching source are errors.
 

@@ -27,7 +27,7 @@ See the [language server documentation](packages/lsp) for editor configuration a
 
 ## Install the VS Code extension
 
-Build the VSIX locally or download it from a [GitHub release](https://github.com/knosh-app/anana-lang/releases). In VS Code, run **Extensions: Install from VSIX…** and select `anana-vscode-0.1.2.vsix`.
+Build the VSIX locally or download it from a [GitHub release](https://github.com/knosh-app/anana-lang/releases). In VS Code, run **Extensions: Install from VSIX…** and select `anana-vscode-0.1.3.vsix`.
 
 The package's install helper installs its bundled VSIX. Requires VS Code 1.101 or later and the `code` command on your PATH:
 
@@ -66,13 +66,15 @@ An optional `anana.config.json` is discovered in the working directory or a pare
   "include": ["**/*.ana"],
   "ignore": ["vendor/**"],
   "lint": { "maxWarnings": 0 },
-  "format": { "useTabs": false, "tabWidth": 2 }
+  "format": { "useTabs": false, "tabWidth": 2, "blankLineBeforeMarkup": false }
 }
 ```
 
 Configuration selects targets, warning policy, and formatter indentation. Formatting defaults to two spaces. The optional `format.useTabs` boolean selects tabs or spaces, and `format.tabWidth` is a positive safe integer. The fmt-only flags `--use-tabs` or `--use-spaces` and `--tab-width N` override the corresponding config values for files and stdin. `--use-tabs` and `--use-spaces` cannot be combined. Lint accepts the shared config but ignores its formatting settings.
 
-Editor formatting uses the editor's `insertSpaces` and `tabSize` settings, not the CLI config. Ignored targets can still supply imported source context. See the [lint](packages/lint) and [format](packages/fmt) documentation for full command details. These CLI tools target AnanaScript projects; the Formula specification remains in `packages/spec`.
+Set `format.blankLineBeforeMarkup` to `true` to insert a blank line between preceding code and root markup inside `view { ... }`. It defaults to `false` and preserves existing blank lines with either value.
+
+Editor formatting uses the editor's `insertSpaces` and `tabSize` settings, not the CLI config. VS Code exposes `ananascript.format.blankLineBeforeMarkup`; other LSP clients can send `blankLineBeforeMarkup` as a boolean formatting option. Ignored targets can still supply imported source context. See the [lint](packages/lint) and [format](packages/fmt) documentation for full command details. These CLI tools target AnanaScript projects; the Formula specification remains in `packages/spec`.
 
 ## Develop
 
@@ -90,13 +92,13 @@ bun run pack
 
 `bun run package` builds and packages all deliverables. Output is written to `artifacts/`:
 
-- `knosh-anana-lsp-0.1.2.tgz`
-- `knosh-anana-vscode-0.1.2.tgz`
-- `knosh-anana-lint-0.1.2.tgz`
-- `knosh-anana-fmt-0.1.2.tgz`
-- `anana-vscode-0.1.2.vsix`
+- `knosh-anana-lsp-0.1.3.tgz`
+- `knosh-anana-vscode-0.1.3.tgz`
+- `knosh-anana-lint-0.1.3.tgz`
+- `knosh-anana-fmt-0.1.3.tgz`
+- `anana-vscode-0.1.3.vsix`
 
-You can install a local npm artifact with `npm install ./artifacts/knosh-anana-lsp-0.1.2.tgz`.
+You can install a local npm artifact with `npm install ./artifacts/knosh-anana-lsp-0.1.3.tgz`.
 
 Build, pack, and consumer checks accept package selections. For a CLI-only change:
 

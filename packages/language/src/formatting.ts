@@ -12,6 +12,10 @@ export function formatDocument(source: string, sources?: ScriptSourceSet, option
     throw new RangeError('tabWidth must be a positive integer.');
   }
   const useTabs = options.useTabs ?? false;
+  if (options.blankLineBeforeMarkup !== undefined && typeof options.blankLineBeforeMarkup !== 'boolean') {
+    throw new RangeError('blankLineBeforeMarkup must be a boolean.');
+  }
+  const blankLineBeforeMarkup = options.blankLineBeforeMarkup ?? false;
   const entry = sources?.entry ?? 'main.ana';
   const input = { entry, files: { ...sources?.files, [entry]: source } };
   const original = parseScript(input);
@@ -20,7 +24,7 @@ export function formatDocument(source: string, sources?: ScriptSourceSet, option
   let formatted: string;
   let checked: ScriptProgram;
   try {
-    formatted = layoutSource(source, parsed, eol, { useTabs, tabWidth });
+    formatted = layoutSource(source, parsed, eol, { useTabs, tabWidth, blankLineBeforeMarkup });
     checked = parseScript({ ...input, files: { ...input.files, [entry]: formatted } });
   } catch (error) {
     if (!(error instanceof ScriptError)) throw error;

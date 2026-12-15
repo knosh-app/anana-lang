@@ -194,7 +194,24 @@ try {
     run('fmt', cwd, ['--stdin', '--use-tabs'], 0, tabs);
   });
 
-  check('indentation flags and config reject malformed input with usage exit codes', () => {
+  check('view markup spacing config applies to files and stdin and preserves authored spacing', () => {
+    const cwd = fixture('view-markup-spacing');
+    const file = join(cwd, 'main.ana');
+    const source = 'let ui = @import("core.ui")\n\nscene Example {\n  view {\n    let title = "Ready"\n    <ui.Text value={title} />\n  }\n}\n';
+    const expected = 'let ui = @import("core.ui")\n\nscene Example {\n  view {\n    let title = "Ready"\n\n    <ui.Text value={title} />\n  }\n}\n';
+    write(file, source);
+    run('fmt', cwd, ['--check', 'main.ana'], 0);
+    write(join(cwd, 'anana.config.json'), '{"format":{"blankLineBeforeMarkup":true}}');
+    run('fmt', cwd, ['--check', 'main.ana'], 1);
+    run('fmt', cwd, ['--write', 'main.ana'], 0);
+    assert.equal(readFileSync(file, 'utf8'), expected);
+    run('fmt', cwd, ['--check', 'main.ana'], 0);
+    assert.equal(run('fmt', cwd, ['--stdin'], 1, source).stdout, expected);
+    write(join(cwd, 'anana.config.json'), '{"format":{"blankLineBeforeMarkup":false}}');
+    assert.equal(run('fmt', cwd, ['--stdin'], 0, expected).stdout, expected);
+  });
+
+  check('format flags and config reject malformed input with usage exit codes', () => {
     const cwd = fixture('invalid-indentation');
     const source = 'let value = 1\n';
     for (const width of ['0', '-1', '1.5', 'many', '9007199254740992']) {
@@ -203,7 +220,7 @@ try {
     run('fmt', cwd, ['--stdin', '--tab-width'], 2, source);
     assert.match(run('fmt', cwd, ['--stdin', '--use-tabs', '--use-spaces'], 2, source).stderr, /Choose either --use-tabs or --use-spaces/);
     for (const flag of ['--use-tabs', '--use-spaces', '--tab-width=4']) run('lint', cwd, ['--stdin', flag], 2, source);
-    for (const format of [null, { useTabs: 'yes' }, { tabWidth: 0 }, { tabWidth: 1.5 }, { tabWidth: '4' }, { indent: 4 }]) {
+    for (const format of [null, { useTabs: 'yes' }, { tabWidth: 0 }, { tabWidth: 1.5 }, { tabWidth: '4' }, { blankLineBeforeMarkup: 'yes' }, { indent: 4 }]) {
       write(join(cwd, 'anana.config.json'), JSON.stringify({ format }));
       const result = run('fmt', cwd, ['--stdin'], 2, source);
       assert.match(result.stderr, /Cannot load config.*format/);

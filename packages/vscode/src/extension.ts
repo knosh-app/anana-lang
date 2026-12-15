@@ -26,6 +26,13 @@ function createClient(context: ExtensionContext, watchers: FileSystemWatcher[]):
       { scheme: 'untitled', language: languageId },
     ],
     synchronize: { fileEvents: watchers },
+    middleware: {
+      provideDocumentFormattingEdits(document, options, token, next) {
+        const blankLineBeforeMarkup = workspace.getConfiguration('ananascript.format', document)
+          .get<boolean>('blankLineBeforeMarkup', false);
+        return next(document, { ...options, blankLineBeforeMarkup }, token);
+      },
+    },
   };
   return new LanguageClient(languageId, 'AnanaScript Language Server', serverOptions, clientOptions);
 }

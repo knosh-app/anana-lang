@@ -25,6 +25,10 @@ code --install-extension "$(npx @knosh/anana-vscode path)"
 - Language server features for `.ana` files on disk and untitled AnanaScript documents, in every workspace folder.
 - **AnanaScript: Restart Language Server** command and the `ananascript.trace.server` setting.
 
+## Formatting
+
+Formatting uses the editor's indentation settings. Enable `ananascript.format.blankLineBeforeMarkup` to insert a blank line between preceding code and root markup inside `view { ... }`. It defaults to `false`. Existing blank lines are preserved with either value. The editor does not read CLI `anana.config.json` settings.
+
 ## License
 
 MIT
