@@ -1,0 +1,281 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "AnanaScript",
+  "scopeName": "source.ananascript",
+  "fileTypes": ["ana"],
+  "patterns": [{ "include": "#expression" }],
+  "repository": {
+    "expression": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#reference" },
+        { "include": "#import" },
+        { "include": "#markup" },
+        { "include": "#declarations" },
+        { "include": "#scene-items" },
+        { "include": "#keywords" },
+        { "include": "#constants" },
+        { "include": "#time" },
+        { "include": "#numbers" },
+        { "include": "#calls" },
+        { "include": "#types" },
+        { "include": "#properties" },
+        { "include": "#operators" },
+        { "include": "#braces" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.ananascript",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "captures": { "0": { "name": "punctuation.definition.comment.ananascript" } }
+        },
+        {
+          "name": "comment.line.double-slash.ananascript",
+          "begin": "//",
+          "end": "$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.comment.ananascript" } }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.ananascript",
+          "begin": "\"",
+          "end": "\"|$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.ananascript" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.ananascript" } },
+          "patterns": [{ "include": "#string-content" }]
+        },
+        {
+          "name": "string.quoted.single.ananascript",
+          "begin": "'",
+          "end": "'|$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.ananascript" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.ananascript" } },
+          "patterns": [{ "include": "#string-content" }]
+        }
+      ]
+    },
+    "string-content": {
+      "patterns": [
+        { "name": "constant.character.escape.ananascript", "match": "\\\\.|\\{\\{|\\}\\}" },
+        {
+          "name": "meta.template.expression.ananascript",
+          "contentName": "meta.embedded.line.ananascript",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.ananascript" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.ananascript" } },
+          "patterns": [{ "include": "#expression" }]
+        }
+      ]
+    },
+    "reference": {
+      "name": "variable.other.reference.ananascript",
+      "match": "\\$[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:\\.[A-Za-z_][A-Za-z0-9_]*(?!\\s*\\())?"
+    },
+    "import": {
+      "match": "(@)(import)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.import.ananascript" },
+        "2": { "name": "keyword.control.import.ananascript" }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(?:(export)\\s+)?(module)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.export.ananascript" },
+            "2": { "name": "storage.type.module.ananascript" },
+            "3": { "name": "entity.name.type.module.ananascript" }
+          }
+        },
+        {
+          "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.type.ananascript" },
+            "2": { "name": "entity.name.type.ananascript" }
+          }
+        },
+        {
+          "match": "\\b(action|automation)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.ananascript" },
+            "2": { "name": "entity.name.function.ananascript" }
+          }
+        },
+        {
+          "match": "\\b(scene|component)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*[({]|\\s+on\\b)",
+          "captures": {
+            "1": { "name": "storage.type.class.ananascript" },
+            "2": { "name": "entity.name.type.class.ananascript" }
+          }
+        },
+        {
+          "match": "\\b(let)\\s+([A-Za-z_][A-Za-z0-9_]*)?",
+          "captures": {
+            "1": { "name": "storage.type.ananascript" },
+            "2": { "name": "variable.other.declaration.ananascript" }
+          }
+        }
+      ]
+    },
+    "scene-items": {
+      "patterns": [
+        {
+          "match": "^\\s*(state|load)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.ananascript" },
+            "2": { "name": "variable.other.declaration.ananascript" }
+          }
+        },
+        {
+          "match": "^\\s*(view)(?=\\s*\\{)",
+          "captures": { "1": { "name": "storage.type.view.ananascript" } }
+        },
+        {
+          "match": "\\b(on)\\s+(mount|unmount|show|hide|every)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.ananascript" },
+            "2": { "name": "support.function.hook.ananascript" }
+          }
+        },
+        {
+          "match": "\\b(accepts)\\s+(children)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.ananascript" },
+            "2": { "name": "variable.language.children.ananascript" }
+          }
+        },
+        {
+          "match": "(?<=[(,]|^)\\s*(bind|on)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*:)",
+          "captures": { "1": { "name": "storage.modifier.ananascript" } }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.ananascript",
+          "match": "\\b(?:if|else|for|in|repeat|try|catch|retry|wait|until|all|any|up|to|async|fail|return|stop|skip|break|with|where|on|activation)\\b"
+        },
+        {
+          "match": "\\b(is)\\s+(?:(not)\\s+)?(set|empty)\\b",
+          "captures": {
+            "1": { "name": "keyword.operator.expression.ananascript" },
+            "2": { "name": "keyword.operator.logical.ananascript" },
+            "3": { "name": "constant.language.ananascript" }
+          }
+        },
+        { "name": "keyword.operator.logical.ananascript", "match": "\\b(?:and|or|not)\\b" },
+        { "name": "keyword.operator.expression.ananascript", "match": "\\bis\\b" }
+      ]
+    },
+    "constants": {
+      "name": "constant.language.ananascript",
+      "match": "\\b(?:true|false|empty)\\b"
+    },
+    "time": {
+      "name": "constant.numeric.time.ananascript",
+      "match": "(?<![\\w)\\]}.])\\b\\d{2}:\\d{2}(?![\\d.])"
+    },
+    "numbers": {
+      "name": "constant.numeric.ananascript",
+      "match": "(?<![\\w.])(?:\\d(?:_?\\d)*|\\.\\d(?:_?\\d)*)(?:\\.(?![A-Za-z_])\\d(?:_?\\d)*)?(?:[eE][+-]?\\d+)?"
+    },
+    "calls": {
+      "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": { "1": { "name": "entity.name.function.ananascript" } }
+    },
+    "types": {
+      "name": "entity.name.type.ananascript",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    },
+    "properties": {
+      "match": "(\\?\\.|\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "punctuation.accessor.ananascript" },
+        "2": { "name": "variable.other.property.ananascript" }
+      }
+    },
+    "operators": {
+      "patterns": [
+        { "name": "storage.type.function.arrow.ananascript", "match": "=>|->" },
+        { "name": "keyword.operator.comparison.ananascript", "match": "==|!=|<=|>=|<|>" },
+        { "name": "keyword.operator.nullish.ananascript", "match": "\\?\\?" },
+        { "name": "keyword.operator.assignment.ananascript", "match": "=" },
+        { "name": "keyword.operator.arithmetic.ananascript", "match": "[+\\-*/%]" },
+        { "name": "keyword.operator.type.ananascript", "match": "[|?]" }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.definition.block.ananascript" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.block.ananascript" } },
+      "patterns": [{ "include": "#expression" }]
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.separator.comma.ananascript", "match": "," },
+        { "name": "punctuation.separator.key-value.ananascript", "match": ":" }
+      ]
+    },
+    "markup": {
+      "name": "meta.tag.ananascript",
+      "begin": "(?<![\\w)\\]}.])(<)(?:([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?=[\\s/>])|(?=>))",
+      "end": "(/>)|(</)([A-Za-z_][A-Za-z0-9_.]*)?\\s*(>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.ananascript" },
+        "2": { "name": "entity.name.tag.ananascript" }
+      },
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.end.ananascript" },
+        "2": { "name": "punctuation.definition.tag.begin.ananascript" },
+        "3": { "name": "entity.name.tag.ananascript" },
+        "4": { "name": "punctuation.definition.tag.end.ananascript" }
+      },
+      "patterns": [
+        {
+          "name": "meta.tag.attributes.ananascript",
+          "begin": "\\G",
+          "end": "(?=/>)|(>)",
+          "endCaptures": { "1": { "name": "punctuation.definition.tag.end.ananascript" } },
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "match": "\\b(bind|on)(:)([A-Za-z_][A-Za-z0-9_]*)",
+              "captures": {
+                "1": { "name": "keyword.other.directive.ananascript" },
+                "2": { "name": "punctuation.separator.directive.ananascript" },
+                "3": { "name": "entity.other.attribute-name.ananascript" }
+              }
+            },
+            { "name": "entity.other.attribute-name.ananascript", "match": "[A-Za-z_][A-Za-z0-9_]*" },
+            { "name": "keyword.operator.assignment.ananascript", "match": "=" },
+            { "include": "#strings" },
+            { "include": "#markup-embedded" }
+          ]
+        },
+        { "include": "#markup" },
+        { "include": "#markup-embedded" },
+        { "name": "constant.character.escape.ananascript", "match": "\\{\\{|\\}\\}" }
+      ]
+    },
+    "markup-embedded": {
+      "name": "meta.embedded.expression.ananascript",
+      "begin": "\\{(?!\\{)",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.ananascript" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.ananascript" } },
+      "patterns": [{ "include": "#expression" }]
+    }
+  }
+}

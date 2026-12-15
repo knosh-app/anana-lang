@@ -1,0 +1,36 @@
+// From knosh-app/anana-marketplace. Copyright (c) 2026 Knosh and Anana contributors. MIT License.
+let { Money } = @import("std.data")
+let { command } = @import("core.triggers")
+let { MoneyField, Panel, Stack, Metric, Progress, Actions, Action } = @import("core.ui")
+
+component BudgetFields(bind budget: Money, bind spent: Money) {
+  <MoneyField title="Budget" bind:value={budget} commit="blur" />
+  <MoneyField title="Spent so far" bind:value={spent} commit="blur" />
+}
+
+scene BudgetPlanner on command("Budget planner") {
+  state budget: Money = Money(5000) with persist
+  state spent: Money = Money(0) with persist
+
+  action reset_spent() {
+    spent = Money(0)
+  }
+
+  view {
+    let left = budget - spent
+    let ratio = if budget > Money(0) { spent / budget } else { 0 }
+    let used = if ratio < 0 { 0 } else if ratio > 1 { 1 } else { ratio }
+    let over = left < Money(0)
+    <Panel title="Budget planner">
+      <Stack direction="horizontal" gap="normal">
+        <Metric label="Spent" value="{spent}" />
+        <Metric label="Left" value="{left}" detail={if over { "Over budget" } else { empty }} />
+      </Stack>
+      <Progress label="Budget used" value={used} tone={if over { "danger" } else { "accent" }} />
+      <BudgetFields bind:budget={budget} bind:spent={spent} />
+      <Actions>
+        <Action title="Reset spent" tone="danger" confirm="Reset spent to zero?" on:press={reset_spent} />
+      </Actions>
+    </Panel>
+  }
+}

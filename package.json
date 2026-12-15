@@ -1,0 +1,32 @@
+{
+  "name": "anana-lang",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "bun@1.3.14",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck",
+    "build": "bun scripts/build.ts",
+    "build:lsp": "bun scripts/build.ts lsp",
+    "build:vscode": "bun scripts/build.ts vscode",
+    "test": "bun test packages",
+    "package": "bun run build && bun run pack",
+    "pack": "bun run check:version && bun run package:vsix && bun scripts/pack.ts",
+    "package:vsix": "bun packages/vscode/scripts/package.ts",
+    "check:packages": "bun .groundwork/scripts/check-packages.ts",
+    "publish:local": "bun run check:version && bun scripts/publish.ts",
+    "check:version": "bun scripts/check-version.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.14",
+    "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

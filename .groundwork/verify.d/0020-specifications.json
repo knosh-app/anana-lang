@@ -1,0 +1,24 @@
+{
+  "checks": {
+    "spec-conformance": {
+      "command": "bun run --cwd packages/spec check",
+      "expect": "Generated references match the language catalogue, EBNF nonterminals are closed, local link files exist, and selected Script and Formula conformance assertions pass",
+      "paths": ["packages/spec/**", "packages/language/**", "bun.lock"],
+      "covers": ["selected-language-conformance", "spec-reference-consistency"]
+    }
+  },
+  "behaviours": {
+    "selected-language-conformance": {
+      "description": "Selected AnanaScript execution and Formula evaluation examples match documented expected results",
+      "entry": "packages/spec/scripts/conformance.ts through the extracted interpreter and Formula evaluator",
+      "paths": ["packages/spec/examples/**", "packages/spec/scripts/conformance.ts", "packages/language/src/snapshot/**"],
+      "guide": ".groundwork/guides/language-tools.md#specification-conformance"
+    },
+    "spec-reference-consistency": {
+      "description": "Generated language references match catalogue data and both EBNF documents have closed nonterminal references",
+      "entry": "packages/spec/scripts/check.ts and packages/spec/scripts/reference.ts",
+      "paths": ["packages/spec/**", "packages/language/src/snapshot/**"],
+      "guide": ".groundwork/guides/language-tools.md#specification-conformance"
+    }
+  }
+}

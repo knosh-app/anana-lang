@@ -1,0 +1,31 @@
+{
+  "checks": {
+    "pack": {
+      "command": "bun run pack",
+      "expect": "npm creates both public tarballs and the extension packager creates the VSIX",
+      "paths": ["packages/lsp/**", "packages/vscode/**", "scripts/pack.ts", "package.json", "LICENSE"]
+    },
+    "packed-node-consumer": {
+      "command": "bun run check:packages",
+      "expect": "Both exact npm tarballs install offline, the installed extension contains a correctly staged VSIX, and both bundled LSP servers initialize under Node",
+      "kind": "workflow",
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", "scripts/build.ts", "scripts/pack.ts", ".groundwork/scripts/check-packages.ts"],
+      "covers": ["packed-node-runtime", "bundled-vsix"],
+      "artifacts": ["npm-install.log", "vsix-contents.json", "installed-lsp.json", "embedded-lsp.json", "summary.json"]
+    }
+  },
+  "behaviours": {
+    "packed-node-runtime": {
+      "description": "The npm packages install without a build and their bundled servers run under Node",
+      "entry": "bun run package, then bun run check:packages",
+      "paths": ["packages/lsp/**", "packages/vscode/**", "scripts/**"],
+      "guide": ".groundwork/guides/distribution.md#packed-node-consumers"
+    },
+    "bundled-vsix": {
+      "description": "The installed npm extension package includes a VSIX with the correct identity, grammar, and runtime bundles",
+      "entry": "The installed anana-vscode path command and ZIP inspection of its result",
+      "paths": ["packages/vscode/**", "scripts/pack.ts", ".groundwork/scripts/check-packages.ts"],
+      "guide": ".groundwork/guides/distribution.md#bundled-vsix"
+    }
+  }
+}

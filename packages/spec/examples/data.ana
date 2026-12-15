@@ -1,0 +1,9 @@
+// MIT. Copyright (c) 2026 Knosh and Anana contributors.
+let data = @import("std.data")
+let regex = @import("std.regex")
+let value = data.parseJson(data.stringifyJson({ count: data.Number("9007199254740993") }))
+{
+  difference: value.count - data.Number("9007199254740992"),
+  replaced: regex.replace("ab ab", "(a)(b)", "$2$1"),
+  month: data.Date("2024-01-31") + 1.months
+}

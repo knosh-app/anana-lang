@@ -1,0 +1,17 @@
+{
+  "name": "@knosh/anana-lsp",
+  "version": "0.1.0",
+  "description": "The AnanaScript language server",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "anana-lsp": "dist/server.cjs" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.0.0" },
+  "repository": { "type": "git", "url": "git+https://github.com/knosh-app/anana-lang.git", "directory": "packages/lsp" },
+  "publishConfig": { "access": "public" },
+  "devDependencies": {
+    "@anana/language": "workspace:*",
+    "vscode-languageserver": "11.0.2",
+    "vscode-languageserver-textdocument": "1.0.16"
+  }
+}

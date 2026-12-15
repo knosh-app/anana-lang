@@ -1,0 +1,367 @@
+{
+  "repository": "https://github.com/knosh-app/anana",
+  "revision": "95fd2b70a89d2350c2996976ef7fa4b55d1a792d",
+  "license": "MIT",
+  "entrypoints": {
+    "static": [
+      "ananascript/language-service.ts",
+      "ananascript/formatter.ts",
+      "extensions.ts"
+    ],
+    "conformance": [
+      "ananascript/interpreter.ts",
+      "formulas.ts"
+    ]
+  },
+  "authoringPatchSHA256": "b847255e2fba45f2840729d5b8e80802e1382f446a3c74626f2ac64d19cb0b4b",
+  "files": [
+    {
+      "source": "src/shared/ananascript/analyzer.ts",
+      "destination": "packages/language/src/snapshot/ananascript/analyzer.ts",
+      "sourceSHA256": "60b558d8e7e6c2c3a3c936d2cd6e20bda1e786a81c2767d6670a1c4267efbb2f",
+      "baseSnapshotSHA256": "60b558d8e7e6c2c3a3c936d2cd6e20bda1e786a81c2767d6670a1c4267efbb2f",
+      "snapshotSHA256": "8621e7bf248cbd3e195dad5827d8908972c7d00de928249bf130a6489e4cc6a6"
+    },
+    {
+      "source": "src/shared/ananascript/ast.ts",
+      "destination": "packages/language/src/snapshot/ananascript/ast.ts",
+      "sourceSHA256": "30a2c47a41184913161aaf81bb7a9f34d0876400568705d8d2905057c7a9ad02",
+      "baseSnapshotSHA256": "30a2c47a41184913161aaf81bb7a9f34d0876400568705d8d2905057c7a9ad02",
+      "snapshotSHA256": "30a2c47a41184913161aaf81bb7a9f34d0876400568705d8d2905057c7a9ad02"
+    },
+    {
+      "source": "src/shared/ananascript/authoring.ts",
+      "destination": "packages/language/src/snapshot/ananascript/authoring.ts",
+      "sourceSHA256": "4b5dff2b6e70bbf7b2e928f91d3ba4075db3127902eca02a6116e6e7a6554550",
+      "baseSnapshotSHA256": "4b5dff2b6e70bbf7b2e928f91d3ba4075db3127902eca02a6116e6e7a6554550",
+      "snapshotSHA256": "4b5dff2b6e70bbf7b2e928f91d3ba4075db3127902eca02a6116e6e7a6554550"
+    },
+    {
+      "source": "src/shared/ananascript/catalogue-version.ts",
+      "destination": "packages/language/src/snapshot/ananascript/catalogue-version.ts",
+      "sourceSHA256": "18787d1a1d6e6c9067c7ef920b3bda3b020938d2d9a48b7c5376c96e84a0d345",
+      "baseSnapshotSHA256": "18787d1a1d6e6c9067c7ef920b3bda3b020938d2d9a48b7c5376c96e84a0d345",
+      "snapshotSHA256": "18787d1a1d6e6c9067c7ef920b3bda3b020938d2d9a48b7c5376c96e84a0d345"
+    },
+    {
+      "source": "src/shared/ananascript/catalogue.ts",
+      "destination": "packages/language/src/snapshot/ananascript/catalogue.ts",
+      "sourceSHA256": "d34055c3fd11ab1d21f6fc5986d2d63b7258586599ef748d28caebad1eb1d907",
+      "baseSnapshotSHA256": "d34055c3fd11ab1d21f6fc5986d2d63b7258586599ef748d28caebad1eb1d907",
+      "snapshotSHA256": "d34055c3fd11ab1d21f6fc5986d2d63b7258586599ef748d28caebad1eb1d907"
+    },
+    {
+      "source": "src/shared/ananascript/continuation.ts",
+      "destination": "packages/language/src/snapshot/ananascript/continuation.ts",
+      "sourceSHA256": "d714274c571904f10007c7c0d3aade217c59729bce7e3b3e85d44518d62e74ee",
+      "baseSnapshotSHA256": "d714274c571904f10007c7c0d3aade217c59729bce7e3b3e85d44518d62e74ee",
+      "snapshotSHA256": "d714274c571904f10007c7c0d3aade217c59729bce7e3b3e85d44518d62e74ee"
+    },
+    {
+      "source": "src/shared/ananascript/effects.ts",
+      "destination": "packages/language/src/snapshot/ananascript/effects.ts",
+      "sourceSHA256": "440d054b4a649fb70c07b7c893333f6035bcfb3d4653706ff861f90692dca857",
+      "baseSnapshotSHA256": "440d054b4a649fb70c07b7c893333f6035bcfb3d4653706ff861f90692dca857",
+      "snapshotSHA256": "440d054b4a649fb70c07b7c893333f6035bcfb3d4653706ff861f90692dca857"
+    },
+    {
+      "source": "src/shared/ananascript/errors.ts",
+      "destination": "packages/language/src/snapshot/ananascript/errors.ts",
+      "sourceSHA256": "9cf89c3aa7ccb3bb861d349df52e6dad4a1b8b05539f3107a93c596a54bf3696",
+      "baseSnapshotSHA256": "9cf89c3aa7ccb3bb861d349df52e6dad4a1b8b05539f3107a93c596a54bf3696",
+      "snapshotSHA256": "9cf89c3aa7ccb3bb861d349df52e6dad4a1b8b05539f3107a93c596a54bf3696"
+    },
+    {
+      "source": "src/shared/ananascript/file-contracts.ts",
+      "destination": "packages/language/src/snapshot/ananascript/file-contracts.ts",
+      "sourceSHA256": "21f61659843a01a2208c8cf3d6d3baaf546cba18c368af064fa28c579ec5a650",
+      "baseSnapshotSHA256": "21f61659843a01a2208c8cf3d6d3baaf546cba18c368af064fa28c579ec5a650",
+      "snapshotSHA256": "21f61659843a01a2208c8cf3d6d3baaf546cba18c368af064fa28c579ec5a650"
+    },
+    {
+      "source": "src/shared/ananascript/formatter.ts",
+      "destination": "packages/language/src/snapshot/ananascript/formatter.ts",
+      "sourceSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
+      "baseSnapshotSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec",
+      "snapshotSHA256": "756b5d09ab711cf13fee3ee1ec115a3f8180ae1d07fc1b7084c7d2eec05e22ec"
+    },
+    {
+      "source": "src/shared/ananascript/interpreter.ts",
+      "destination": "packages/language/src/snapshot/ananascript/interpreter.ts",
+      "sourceSHA256": "c2ad7cb33edc47819de152656a21b535a938dbc81f8a8a6bcfcc7f38ab2acd42",
+      "baseSnapshotSHA256": "c2ad7cb33edc47819de152656a21b535a938dbc81f8a8a6bcfcc7f38ab2acd42",
+      "snapshotSHA256": "c2ad7cb33edc47819de152656a21b535a938dbc81f8a8a6bcfcc7f38ab2acd42"
+    },
+    {
+      "source": "src/shared/ananascript/language-service.ts",
+      "destination": "packages/language/src/snapshot/ananascript/language-service.ts",
+      "sourceSHA256": "ec78255a5ba227eb7def1619d618ac4ddd601943ba28236e840cd8efdcbfb2e4",
+      "baseSnapshotSHA256": "ec78255a5ba227eb7def1619d618ac4ddd601943ba28236e840cd8efdcbfb2e4",
+      "snapshotSHA256": "f952826666c22934e03b1775dda3650489b5bab42847a296e3aef2c20cc12a84"
+    },
+    {
+      "source": "src/shared/ananascript/module-linking.ts",
+      "destination": "packages/language/src/snapshot/ananascript/module-linking.ts",
+      "sourceSHA256": "0efca5380424b20d3c64ec5ca09adf374e385e4dbb4fd070cefccbb5fec07590",
+      "baseSnapshotSHA256": "0efca5380424b20d3c64ec5ca09adf374e385e4dbb4fd070cefccbb5fec07590",
+      "snapshotSHA256": "ad45272c686b50497bb1f61a87173ee4715565002a1f758c4b6c7fd380783afa"
+    },
+    {
+      "source": "src/shared/ananascript/module-references.ts",
+      "destination": "packages/language/src/snapshot/ananascript/module-references.ts",
+      "sourceSHA256": "beb7e0cbf73f75192371a33c1c346ce74830f668efcec29ec3955d44f843b486",
+      "baseSnapshotSHA256": "beb7e0cbf73f75192371a33c1c346ce74830f668efcec29ec3955d44f843b486",
+      "snapshotSHA256": "beb7e0cbf73f75192371a33c1c346ce74830f668efcec29ec3955d44f843b486"
+    },
+    {
+      "source": "src/shared/ananascript/modules.ts",
+      "destination": "packages/language/src/snapshot/ananascript/modules.ts",
+      "sourceSHA256": "4d6fd8d70f58f89387bf612bfc5256722623c929ee242aed2133cecc6dcb23fd",
+      "baseSnapshotSHA256": "4d6fd8d70f58f89387bf612bfc5256722623c929ee242aed2133cecc6dcb23fd",
+      "snapshotSHA256": "4d6fd8d70f58f89387bf612bfc5256722623c929ee242aed2133cecc6dcb23fd"
+    },
+    {
+      "source": "src/shared/ananascript/native-types.ts",
+      "destination": "packages/language/src/snapshot/ananascript/native-types.ts",
+      "sourceSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f",
+      "baseSnapshotSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f",
+      "snapshotSHA256": "c8150aa298325785906c0651a8a04ae1a5720cdf6938de147a622d02b049b07f"
+    },
+    {
+      "source": "src/shared/ananascript/parser.ts",
+      "destination": "packages/language/src/snapshot/ananascript/parser.ts",
+      "sourceSHA256": "41b51e99288adb47b0b085f96d22331e03b957e410b9f354b6e5c9f3067e4c2d",
+      "baseSnapshotSHA256": "41b51e99288adb47b0b085f96d22331e03b957e410b9f354b6e5c9f3067e4c2d",
+      "snapshotSHA256": "5e5e333ccaae1ef46900a62291c95c20c5c12bf26308d8edf14aa445299edda6"
+    },
+    {
+      "source": "src/shared/ananascript/scene-catalogue.ts",
+      "destination": "packages/language/src/snapshot/ananascript/scene-catalogue.ts",
+      "sourceSHA256": "ccc34a50a2f68c8350722cc7bdfc5ee42e1e869eab6c2f5b4b96c40667e4b96e",
+      "baseSnapshotSHA256": "ccc34a50a2f68c8350722cc7bdfc5ee42e1e869eab6c2f5b4b96c40667e4b96e",
+      "snapshotSHA256": "ccc34a50a2f68c8350722cc7bdfc5ee42e1e869eab6c2f5b4b96c40667e4b96e"
+    },
+    {
+      "source": "src/shared/ananascript/signatures.ts",
+      "destination": "packages/language/src/snapshot/ananascript/signatures.ts",
+      "sourceSHA256": "842c63e91fc7250ac8e7e778a0404c54fe59a78f89812e8121271f0c2054f20d",
+      "baseSnapshotSHA256": "842c63e91fc7250ac8e7e778a0404c54fe59a78f89812e8121271f0c2054f20d",
+      "snapshotSHA256": "842c63e91fc7250ac8e7e778a0404c54fe59a78f89812e8121271f0c2054f20d"
+    },
+    {
+      "source": "src/shared/ananascript/source-set.ts",
+      "destination": "packages/language/src/snapshot/ananascript/source-set.ts",
+      "sourceSHA256": "5795d4cf9c806b2ab1b1a50a587ca51d95fa53f206e301e7449203e1a9a0482d",
+      "baseSnapshotSHA256": "5795d4cf9c806b2ab1b1a50a587ca51d95fa53f206e301e7449203e1a9a0482d",
+      "snapshotSHA256": "5795d4cf9c806b2ab1b1a50a587ca51d95fa53f206e301e7449203e1a9a0482d"
+    },
+    {
+      "source": "src/shared/ananascript/stdlib.ts",
+      "destination": "packages/language/src/snapshot/ananascript/stdlib.ts",
+      "sourceSHA256": "2629d7f288e3fd403b5112a1dd84a06f5bec0e43b34a52806b0b6a52a6d18657",
+      "baseSnapshotSHA256": "2629d7f288e3fd403b5112a1dd84a06f5bec0e43b34a52806b0b6a52a6d18657",
+      "snapshotSHA256": "2629d7f288e3fd403b5112a1dd84a06f5bec0e43b34a52806b0b6a52a6d18657"
+    },
+    {
+      "source": "src/shared/ananascript/type-resolution.ts",
+      "destination": "packages/language/src/snapshot/ananascript/type-resolution.ts",
+      "sourceSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d",
+      "baseSnapshotSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d",
+      "snapshotSHA256": "3d1fab71710484f6485413e4dbd8efdd146afe547db04f37ac802d7e4a0f235d"
+    },
+    {
+      "source": "src/shared/ananascript/types.ts",
+      "destination": "packages/language/src/snapshot/ananascript/types.ts",
+      "sourceSHA256": "d3c7fd263bdbdd714cfa48d5d83beef14156a263cca5e23be56c0f41b5f69bb8",
+      "baseSnapshotSHA256": "d3c7fd263bdbdd714cfa48d5d83beef14156a263cca5e23be56c0f41b5f69bb8",
+      "snapshotSHA256": "d3c7fd263bdbdd714cfa48d5d83beef14156a263cca5e23be56c0f41b5f69bb8"
+    },
+    {
+      "source": "src/shared/ananascript/values.ts",
+      "destination": "packages/language/src/snapshot/ananascript/values.ts",
+      "sourceSHA256": "236c6927638fafeea0558306df43b33f2ad3f4e822cb71f6774449142dcebb21",
+      "baseSnapshotSHA256": "236c6927638fafeea0558306df43b33f2ad3f4e822cb71f6774449142dcebb21",
+      "snapshotSHA256": "236c6927638fafeea0558306df43b33f2ad3f4e822cb71f6774449142dcebb21"
+    },
+    {
+      "source": "src/shared/calendar.ts",
+      "destination": "packages/language/src/snapshot/calendar.ts",
+      "sourceSHA256": "7e338c15c250e94611e3f4e2b88dc34fe88f135decffb5ac3e9cdd074fe35907",
+      "baseSnapshotSHA256": "b780687fc299e3f55dbcedf2eaf669e8275d46474f9356e466a2e1b194ce46a0",
+      "snapshotSHA256": "b780687fc299e3f55dbcedf2eaf669e8275d46474f9356e466a2e1b194ce46a0",
+      "selection": "isCalendarDate and isCalendarTimestamp only."
+    },
+    {
+      "source": "src/shared/charts.ts",
+      "destination": "packages/language/src/snapshot/charts.ts",
+      "sourceSHA256": "71bed4362b85523677598a1a368e546116deb186c2c558c3439103d44f13d6c2",
+      "baseSnapshotSHA256": "71bed4362b85523677598a1a368e546116deb186c2c558c3439103d44f13d6c2",
+      "snapshotSHA256": "71bed4362b85523677598a1a368e546116deb186c2c558c3439103d44f13d6c2"
+    },
+    {
+      "source": "src/shared/extensions.ts",
+      "destination": "packages/language/src/snapshot/extensions.ts",
+      "sourceSHA256": "d43907e98346afdffe6909c2c33afee2f48624a7f9b34072f1d3d7a3f02f7d8e",
+      "baseSnapshotSHA256": "a3f0882d1af71b0558d1ace145694c2e977879e50912eab2f026de78364992e6",
+      "snapshotSHA256": "a3f0882d1af71b0558d1ace145694c2e977879e50912eab2f026de78364992e6",
+      "selection": "Extension manifest validation and its exact structural dependencies only."
+    },
+    {
+      "source": "src/shared/formulas-api.ts",
+      "destination": "packages/language/src/snapshot/formulas-api.ts",
+      "sourceSHA256": "cd50ef2bddeefaf587668b1fdac6bc2c74f0f290ca4a8a14949d280a778e27ab",
+      "baseSnapshotSHA256": "cd50ef2bddeefaf587668b1fdac6bc2c74f0f290ca4a8a14949d280a778e27ab",
+      "snapshotSHA256": "cd50ef2bddeefaf587668b1fdac6bc2c74f0f290ca4a8a14949d280a778e27ab"
+    },
+    {
+      "source": "src/shared/formulas-canonical.ts",
+      "destination": "packages/language/src/snapshot/formulas-canonical.ts",
+      "sourceSHA256": "cfd040e600782feca5ae559f5daa7c221940ec2516b12ded52cc4f1098be13ad",
+      "baseSnapshotSHA256": "cfd040e600782feca5ae559f5daa7c221940ec2516b12ded52cc4f1098be13ad",
+      "snapshotSHA256": "cfd040e600782feca5ae559f5daa7c221940ec2516b12ded52cc4f1098be13ad"
+    },
+    {
+      "source": "src/shared/formulas-functions.ts",
+      "destination": "packages/language/src/snapshot/formulas-functions.ts",
+      "sourceSHA256": "5db7d41f40754920d910d432affb97660e558606c304fea16cd44dbcec90984a",
+      "baseSnapshotSHA256": "5db7d41f40754920d910d432affb97660e558606c304fea16cd44dbcec90984a",
+      "snapshotSHA256": "5db7d41f40754920d910d432affb97660e558606c304fea16cd44dbcec90984a"
+    },
+    {
+      "source": "src/shared/formulas-iteration.ts",
+      "destination": "packages/language/src/snapshot/formulas-iteration.ts",
+      "sourceSHA256": "9a8a9a30209e2f6af2623bc131816e8ba20db707a95d4b5c6625512eacfcc5f1",
+      "baseSnapshotSHA256": "9a8a9a30209e2f6af2623bc131816e8ba20db707a95d4b5c6625512eacfcc5f1",
+      "snapshotSHA256": "9a8a9a30209e2f6af2623bc131816e8ba20db707a95d4b5c6625512eacfcc5f1"
+    },
+    {
+      "source": "src/shared/formulas-parser.ts",
+      "destination": "packages/language/src/snapshot/formulas-parser.ts",
+      "sourceSHA256": "448b21f540e222bc5571e41311e615d082fb7fb032d09472da0af99ca241b6e6",
+      "baseSnapshotSHA256": "448b21f540e222bc5571e41311e615d082fb7fb032d09472da0af99ca241b6e6",
+      "snapshotSHA256": "448b21f540e222bc5571e41311e615d082fb7fb032d09472da0af99ca241b6e6"
+    },
+    {
+      "source": "src/shared/formulas-references.ts",
+      "destination": "packages/language/src/snapshot/formulas-references.ts",
+      "sourceSHA256": "4f470a756b85e7af3b15d810134bfebf2b66c4debb331daa3010476d2f431383",
+      "baseSnapshotSHA256": "4f470a756b85e7af3b15d810134bfebf2b66c4debb331daa3010476d2f431383",
+      "snapshotSHA256": "4f470a756b85e7af3b15d810134bfebf2b66c4debb331daa3010476d2f431383"
+    },
+    {
+      "source": "src/shared/formulas-resolver.ts",
+      "destination": "packages/language/src/snapshot/formulas-resolver.ts",
+      "sourceSHA256": "26a29bcc61d34d7cc5ada6b6ac5900c7497920c980690e861b23dc78e3f4f227",
+      "baseSnapshotSHA256": "26a29bcc61d34d7cc5ada6b6ac5900c7497920c980690e861b23dc78e3f4f227",
+      "snapshotSHA256": "26a29bcc61d34d7cc5ada6b6ac5900c7497920c980690e861b23dc78e3f4f227"
+    },
+    {
+      "source": "src/shared/formulas-scope.ts",
+      "destination": "packages/language/src/snapshot/formulas-scope.ts",
+      "sourceSHA256": "e217745b8569402dcdee95f65f995458446dc5f60efaada82a7a86f300d5ef48",
+      "baseSnapshotSHA256": "e217745b8569402dcdee95f65f995458446dc5f60efaada82a7a86f300d5ef48",
+      "snapshotSHA256": "e217745b8569402dcdee95f65f995458446dc5f60efaada82a7a86f300d5ef48"
+    },
+    {
+      "source": "src/shared/formulas-standard-context.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-context.ts",
+      "sourceSHA256": "a7d34f6c5844918908defe54ba4ee25dc0b15bc54f7cae89a0e02793ccfb6a8d",
+      "baseSnapshotSHA256": "a7d34f6c5844918908defe54ba4ee25dc0b15bc54f7cae89a0e02793ccfb6a8d",
+      "snapshotSHA256": "a7d34f6c5844918908defe54ba4ee25dc0b15bc54f7cae89a0e02793ccfb6a8d"
+    },
+    {
+      "source": "src/shared/formulas-standard-dates.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-dates.ts",
+      "sourceSHA256": "84c9b9da915cd7de90a91ed250962e32186a4ca074fc66709b253631d9a0d36f",
+      "baseSnapshotSHA256": "84c9b9da915cd7de90a91ed250962e32186a4ca074fc66709b253631d9a0d36f",
+      "snapshotSHA256": "84c9b9da915cd7de90a91ed250962e32186a4ca074fc66709b253631d9a0d36f"
+    },
+    {
+      "source": "src/shared/formulas-standard-lists.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-lists.ts",
+      "sourceSHA256": "65a970f54f0638a1780b84a7e8d6332f4b594288d2dbf5265231162f72cb8daf",
+      "baseSnapshotSHA256": "65a970f54f0638a1780b84a7e8d6332f4b594288d2dbf5265231162f72cb8daf",
+      "snapshotSHA256": "65a970f54f0638a1780b84a7e8d6332f4b594288d2dbf5265231162f72cb8daf"
+    },
+    {
+      "source": "src/shared/formulas-standard-math.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-math.ts",
+      "sourceSHA256": "d544e4590221bd9262e864e0ff961d35e7585e889b6f133ffb7b06f2d65d9ff0",
+      "baseSnapshotSHA256": "d544e4590221bd9262e864e0ff961d35e7585e889b6f133ffb7b06f2d65d9ff0",
+      "snapshotSHA256": "d544e4590221bd9262e864e0ff961d35e7585e889b6f133ffb7b06f2d65d9ff0"
+    },
+    {
+      "source": "src/shared/formulas-standard-regex.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-regex.ts",
+      "sourceSHA256": "4519924d8e32180e625027c0ee77fefe76bdd9b1d05dc278c89740460023bef9",
+      "baseSnapshotSHA256": "4519924d8e32180e625027c0ee77fefe76bdd9b1d05dc278c89740460023bef9",
+      "snapshotSHA256": "4519924d8e32180e625027c0ee77fefe76bdd9b1d05dc278c89740460023bef9"
+    },
+    {
+      "source": "src/shared/formulas-standard-text.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-text.ts",
+      "sourceSHA256": "2159feb0351bf48252f85a091fa5552422be5fba28e43ce1c87b2b5fb5c94d82",
+      "baseSnapshotSHA256": "2159feb0351bf48252f85a091fa5552422be5fba28e43ce1c87b2b5fb5c94d82",
+      "snapshotSHA256": "2159feb0351bf48252f85a091fa5552422be5fba28e43ce1c87b2b5fb5c94d82"
+    },
+    {
+      "source": "src/shared/formulas-standard-values.ts",
+      "destination": "packages/language/src/snapshot/formulas-standard-values.ts",
+      "sourceSHA256": "94d39b1121bae1080c14359c5caf0d6083b1518381f43afe3d3a0028fb535259",
+      "baseSnapshotSHA256": "94d39b1121bae1080c14359c5caf0d6083b1518381f43afe3d3a0028fb535259",
+      "snapshotSHA256": "94d39b1121bae1080c14359c5caf0d6083b1518381f43afe3d3a0028fb535259"
+    },
+    {
+      "source": "src/shared/formulas-types.ts",
+      "destination": "packages/language/src/snapshot/formulas-types.ts",
+      "sourceSHA256": "afba43a5512a5970c371c9685a9c1ebc76827a893da4c984fdc221416e936809",
+      "baseSnapshotSHA256": "afba43a5512a5970c371c9685a9c1ebc76827a893da4c984fdc221416e936809",
+      "snapshotSHA256": "afba43a5512a5970c371c9685a9c1ebc76827a893da4c984fdc221416e936809"
+    },
+    {
+      "source": "src/shared/formulas-values.ts",
+      "destination": "packages/language/src/snapshot/formulas-values.ts",
+      "sourceSHA256": "597e96590da5f980fea226e774c1140ffbd8566790b6484c9be2e074ad89cba8",
+      "baseSnapshotSHA256": "597e96590da5f980fea226e774c1140ffbd8566790b6484c9be2e074ad89cba8",
+      "snapshotSHA256": "597e96590da5f980fea226e774c1140ffbd8566790b6484c9be2e074ad89cba8"
+    },
+    {
+      "source": "src/shared/formulas.ts",
+      "destination": "packages/language/src/snapshot/formulas.ts",
+      "sourceSHA256": "f35ef4cc720a1244dcd9bfb0fa5d527eeeb2529f99ae5e88d0ae28054d8e0779",
+      "baseSnapshotSHA256": "f35ef4cc720a1244dcd9bfb0fa5d527eeeb2529f99ae5e88d0ae28054d8e0779",
+      "snapshotSHA256": "f35ef4cc720a1244dcd9bfb0fa5d527eeeb2529f99ae5e88d0ae28054d8e0779"
+    },
+    {
+      "source": "src/shared/page-lifecycle.ts",
+      "destination": "packages/language/src/snapshot/page-lifecycle.ts",
+      "sourceSHA256": "a325a3442655b75e44918ad0f7a861e2dec25ea97034f7a41e9086ee237ac72b",
+      "baseSnapshotSHA256": "6c54048f36415a1027fe865aa44c73948794d4c148cc2cfbb4900d175797b97e",
+      "snapshotSHA256": "6c54048f36415a1027fe865aa44c73948794d4c148cc2cfbb4900d175797b97e",
+      "selection": "Exact hasHiddenPageRemoval helper used by FormulaResolver; excludes Bootstrap/application lifecycle derivation."
+    },
+    {
+      "source": "src/shared/scenes/protocol.ts",
+      "destination": "packages/language/src/snapshot/scenes/protocol.ts",
+      "sourceSHA256": "bc95093345eeee09a51956eef669a2d1c2113883f9abe3181bf1a54dbce21dec",
+      "baseSnapshotSHA256": "28f5a13364836e97dc1f18f35365a9b38aab98caac1c5453fcb0725b15e53b78",
+      "snapshotSHA256": "28f5a13364836e97dc1f18f35365a9b38aab98caac1c5453fcb0725b15e53b78",
+      "selection": "SceneBinding, ViewNode, SceneTree, SceneLimits and sceneLimits metadata; no server protocol or transport."
+    },
+    {
+      "source": "src/shared/script-source.ts",
+      "destination": "packages/language/src/snapshot/script-source.ts",
+      "sourceSHA256": "f7e1bfdd165bad82bd4e64c72f2942359c9f793385d95333def6927bbf6f956d",
+      "baseSnapshotSHA256": "f7e1bfdd165bad82bd4e64c72f2942359c9f793385d95333def6927bbf6f956d",
+      "snapshotSHA256": "f7e1bfdd165bad82bd4e64c72f2942359c9f793385d95333def6927bbf6f956d"
+    },
+    {
+      "source": "src/shared/types.ts",
+      "destination": "packages/language/src/snapshot/types.ts",
+      "sourceSHA256": "c88d4a29a4182a7932454a1923787c35495407a3610867601c57e49aff97af24",
+      "baseSnapshotSHA256": "eae018eed29ad46ed51ca0bd73a966a0b0a4bc9d468e12cb7e44596eef644677",
+      "snapshotSHA256": "eae018eed29ad46ed51ca0bd73a966a0b0a4bc9d468e12cb7e44596eef644677",
+      "selection": "Exact Page dependency types and PersonSummary fields (the source Pick<User> projection)."
+    }
+  ]
+}

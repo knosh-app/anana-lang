@@ -1,0 +1,313 @@
+// From knosh-app/anana-marketplace. Copyright (c) 2026 Knosh and Anana contributors. MIT License.
+let helpers = @import('./lib/release-helpers.ana')
+let { fetch_records } = @import("std.net")
+let { replace: replace_text } = @import("std.regex")
+let { env, preferences, read_context } = @import("core.context")
+let { DocumentRef, ContentBlock } = @import("core.types")
+let { bullet, heading, paragraph } = @import("core.content")
+let { create_document } = @import("core.documents")
+let { create_reminder } = @import("core.reminders")
+let { push, pop } = @import("core.navigation")
+let { toast } = @import("core.notification")
+let { command } = @import("core.triggers")
+let { List, Option, Actions, Action, Detail, Form, DocumentPicker, TextField, TextArea, DateField } = @import("core.ui")
+
+type GitHubAuthor { login: Text }
+
+type GitHubRelease {
+  id: Number,
+  tag_name: Text,
+  name: Text?,
+  body: Text?,
+  html_url: URL,
+  published_at: Text?,
+  prerelease: Boolean,
+  author: GitHubAuthor?
+}
+
+type Release {
+  id: Number,
+  repository: Text,
+  tag: Text,
+  title: Text,
+  notes: Text,
+  notes_shortened: Boolean,
+  url: URL,
+  published: Text,
+  prerelease: Boolean,
+  author: Text
+}
+
+type LaunchPage { page: DocumentRef? }
+
+action repository(): Text { (preferences.repository ?? "oven-sh/bun").trim() }
+
+action to_release(name: Text, raw: GitHubRelease): Release {
+  let at = raw.published_at
+  let person = raw.author
+  let notes = (raw.body ?? "").trim()
+  Release {
+    id: raw.id,
+    repository: name,
+    tag: raw.tag_name,
+    title: helpers.label(raw.name, raw.tag_name),
+    notes: helpers.clip_notes(notes),
+    notes_shortened: notes.length > 20000,
+    url: raw.html_url,
+    published: if at is set { replace_text(at, "T[\s\S]*$", "") } else { "" },
+    prerelease: raw.prerelease,
+    author: if person is set { person.login } else { "" }
+  }
+}
+
+action recent_releases(name: Text): List<Release> {
+  if helpers.valid_repository(name) {
+    let raw = fetch_records("https://api.github.com/repos/{name}/releases?per_page=10", schema: GitHubRelease)
+    raw.map(item => to_release(name, item))
+  } else { [] }
+}
+
+action launch_page(): LaunchPage {
+  let page: DocumentRef? = empty
+  try { page = read_context().page } catch problem { page = empty }
+  LaunchPage { page: page }
+}
+
+action release_markdown(release: Release): Text {
+  let notes = release.notes
+  if notes == "" { "_No release notes were published for this release._" } else {
+    if release.notes_shortened {
+      "{notes}\n\n---\n\n_Release notes shortened. Open the release on GitHub for the full text._"
+    } else { notes }
+  }
+}
+
+action channel(release: Release): Text {
+  if release.prerelease { "Pre-release" } else { "Stable" }
+}
+
+action published(release: Release): Text {
+  if release.published == "" { "Unknown" } else { release.published }
+}
+
+action destination(picked: Boolean, chosen: DocumentRef?, launch: LaunchPage?): DocumentRef? {
+  if picked { chosen } else {
+    if launch is set { launch.page } else { empty }
+  }
+}
+
+action page_content(release: Release, note: Text): List<ContentBlock> {
+  let source: ContentBlock = {
+    type: "paragraph",
+    content: [
+      { type: "text", text: "Release notes: " },
+      { type: "link", href: "{release.url}", content: "{release.repository} {release.tag} on GitHub" }
+    ]
+  }
+  let repository = bullet("Repository: {release.repository}")
+  let tag = bullet("Tag: {release.tag}")
+  let date = bullet("Published: {published(release)}")
+  let kind = bullet("Channel: {channel(release)}")
+  if note == "" { [repository, tag, date, kind, source] } else {
+    [repository, tag, date, kind, source, heading("My note", level: 2), paragraph(note)]
+  }
+}
+
+action save_problem(code: Text, message: Text): Text {
+  if code == "PermissionDenied" or code == "NotFound" {
+    "Release Radar can't create pages there. Choose a page where you can create subpages."
+  } else { "Could not save the page: {message}" }
+}
+
+action reminder_problem(code: Text, message: Text): Text {
+  if code == "PermissionDenied" or code == "NotFound" {
+    "Release Radar can't set reminders on this page. Check that you still have access to the saved page, then try again."
+  } else { "Could not set the reminder: {message}" }
+}
+
+scene ReleaseRadar on command("Release radar") {
+  state show: Text = "all" with persist
+  load releases: List<Release> = recent_releases(repository())
+
+  view {
+    let name = repository()
+    let valid = helpers.valid_repository(name)
+    let all = releases.value ?? []
+    let items = if show == "stable" { all.filter(not .prerelease) } else { all }
+    let ready = valid and not releases.loading and not releases.failed
+    <List title={if valid { name } else { "Release radar" }} filtering="host"
+      loading={releases.loading} placeholder="Search releases">
+      <List.Filter tooltip="Releases" bind:value={show}>
+        <Option value="all" title="All releases" />
+        <Option value="stable" title="Stable only" />
+      </List.Filter>
+      {if not valid { <List.Empty title="Choose a GitHub repository" icon="settings"
+        description="Set the Repository preference to owner/name, for example oven-sh/bun." /> }}
+      {if valid and releases.failed { <List.Empty title="Could not load releases" icon="alert"
+        description="Check that {name} is a public repository. GitHub allows 60 unauthenticated requests per hour per IP address.">
+        <Actions><Action title="Try again" icon="refresh" on:press={() => releases.reload()} /></Actions>
+      </List.Empty> }}
+      {if ready and items.length == 0 { <List.Empty icon="tag"
+        title={if all.length == 0 { "No published releases" } else { "No stable releases" }}
+        description={if all.length == 0 { "{name} has no public releases yet." } else { "The latest 10 releases are all pre-releases." }}>
+        <Actions><Action title="Refresh" icon="refresh" on:press={() => releases.reload()} /></Actions>
+      </List.Empty> }}
+      <List.Section title={name} subtitle="Latest 10 releases">
+      {items.map(release =>
+        <List.Item key={release.id} title={helpers.clip(release.tag)} icon="tag" keywords={[release.title]}>
+          {if release.prerelease { <List.Item.Tag tone="warning">Pre-release</List.Item.Tag> }}
+          <List.Item.Text text={release.published} />
+          <Actions>
+            <Action.Push title="Show release" icon="file-text" to={ReleaseDetail(release: release)} />
+            <Action.Open title="Open on GitHub" icon="external-link" to={release.url} />
+            <Action.Copy title="Copy tag" icon="copy" content={release.tag} />
+          </Actions>
+        </List.Item>
+      )}
+      </List.Section>
+      <Actions>
+        <Action title="Refresh" icon="refresh" on:press={() => releases.reload()} />
+      </Actions>
+    </List>
+  }
+}
+
+scene ReleaseDetail(release: Release) {
+  state saved: DocumentRef? = empty
+
+  action save() {
+    push(SaveRelease(release: release), on_pop: (value) => {
+      if value is DocumentRef { saved = value }
+    })
+  }
+
+  action remind(page: DocumentRef) {
+    push(RemindRelease(page: page, title: release.title))
+  }
+
+  view {
+    let page = saved
+    <Detail title={release.title} markdown={release_markdown(release)}>
+      <Detail.Meta>
+        <Detail.Meta.Label title="Tag" text={release.tag} icon="tag" />
+        {if release.published != "" { <Detail.Meta.Label title="Published" text={release.published} icon="calendar" /> }}
+        <Detail.Meta.Label title="Channel" text={channel(release)} />
+        {if release.author != "" { <Detail.Meta.Label title="Author" text={release.author} icon="user" /> }}
+        <Detail.Meta.Separator />
+        <Detail.Meta.Link title="Source" to={release.url} label="{release.repository} on GitHub" />
+      </Detail.Meta>
+      <Actions>
+        {if page is set {
+          <Action.Open title="Open saved page" icon="file-text" to={page} />
+        } else {
+          <Action title="Save to Anana" icon="plus" concurrency="drop" on:press={save} />
+        }}
+        {if page is set { <Action title="Remind me" icon="clock" on:press={() => remind(page)} /> }}
+        <Action.Open title="Open on GitHub" icon="external-link" to={release.url} />
+        <Action.Copy title="Copy release link" icon="link" content="{release.url}" />
+      </Actions>
+    </Detail>
+  }
+}
+
+scene SaveRelease(release: Release) {
+  state chosen: DocumentRef? = empty
+  state picked: Boolean = false
+  state title: Text = release.title
+  state note: Text = ""
+  state message: Text = ""
+  load launch: LaunchPage = launch_page()
+
+  action choose(value: DocumentRef?) {
+    chosen = value
+    picked = true
+    message = ""
+  }
+
+  action save() {
+    let parent = destination(picked, chosen, launch.value)
+    let name = helpers.clip(title.trim())
+    let text = note.trim()
+    message = ""
+    if name == "" {
+      message = "Enter a page title."
+      return
+    }
+    if text.length > 4000 {
+      message = "Notes can be at most 4,000 characters."
+      return
+    }
+    if parent is set {
+      let created: DocumentRef? = empty
+      try {
+        created = create_document(parent: parent, title: name, content: page_content(release, text))
+      } catch problem {
+        message = save_problem(problem.code, problem.message)
+        return
+      }
+      if created is set {
+        toast(title: "Saved to Anana", message: name, tone: "success")
+        pop(created)
+      }
+    } else {
+      message = "Choose a page to save under."
+    }
+  }
+
+  view {
+    <Form title="Save to Anana">
+      <Form.Description text="Create a page that tracks {release.repository} {release.tag} and links to its release notes." />
+      <DocumentPicker title="Save under" value={destination(picked, chosen, launch.value)} on:change={choose} required
+        info="Use the open page, or choose another page to allow saving and reminders under it." />
+      <TextField title="Page title" bind:value={title} max_length={240} required />
+      <TextArea title="Personal note" bind:value={note} max_length={4000} placeholder="Optional" />
+      {if message != "" { <Form.Description text={message} /> }}
+      <Actions>
+        <Action.Submit title="Save page" icon="check" concurrency="drop" on:press={save} />
+        <Action title="Cancel" on:press={() => pop()} />
+      </Actions>
+    </Form>
+  }
+}
+
+scene RemindRelease(page: DocumentRef, title: Text) {
+  state day: Date? = empty
+  state note: Text = ""
+  state message: Text = ""
+
+  action save() {
+    let chosen = day
+    let text = note.trim()
+    message = ""
+    if chosen is empty {
+      message = "Choose a date for the reminder."
+      return
+    }
+    if text.length > 280 {
+      message = "Reminder notes can be at most 280 characters."
+      return
+    }
+    let rule = { timezone: env.time_zone, start_date: "{chosen}", local_time: "09:00", repeat: "none" }
+    try {
+      create_reminder(target: page, rule: rule, note: text)
+    } catch problem {
+      message = reminder_problem(problem.code, problem.message)
+      return
+    }
+    toast(title: "Reminder set", message: "{chosen} at 09:00", tone: "success")
+    pop()
+  }
+
+  view {
+    <Form title="Remind me">
+      <Form.Description text="Get a reminder about {title} at 09:00 in your time zone." />
+      <DateField title="Date" bind:value={day} required />
+      <TextArea title="Note" bind:value={note} max_length={280} placeholder="Optional" />
+      {if message != "" { <Form.Description text={message} /> }}
+      <Actions>
+        <Action.Submit title="Set reminder" icon="clock" concurrency="drop" on:press={save} />
+        <Action title="Cancel" on:press={() => pop()} />
+      </Actions>
+    </Form>
+  }
+}

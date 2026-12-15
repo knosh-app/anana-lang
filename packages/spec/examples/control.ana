@@ -1,0 +1,17 @@
+// MIT. Copyright (c) 2026 Knosh and Anana contributors.
+let testing = @import("std.testing")
+action add(value: Number, extra: Number = 2): Number { value + extra }
+let total = 0
+for value in [1, 2, 3, 4, 5] {
+  if value == 2 { skip }
+  if value == 5 { break }
+  total = total + value
+}
+repeat 2 { total = add(total) }
+let failure = ""
+try {
+  testing.expect(false, "Example assertion")
+} catch problem {
+  failure = problem.code
+}
+{ total: total, failure: failure, projected: [1, 2, 3].map(. * 2) }

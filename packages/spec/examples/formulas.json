@@ -1,0 +1,20 @@
+[
+  { "name": "binary64", "source": "0.1 + 0.2", "expected": 0.30000000000000004 },
+  { "name": "power precedence", "source": "[-2 ^ 2, 2 ^ 3 ^ 2]", "expected": [-4, 512] },
+  { "name": "lazy branch", "source": "if(true, 7, 1 / 0)", "expected": 7 },
+  { "name": "null arithmetic", "source": "[null, 2] + 1", "expected": [null, 3] },
+  { "name": "truthiness", "source": "[empty(0), empty(false), empty({}), not []]", "expected": [true, true, false, true] },
+  { "name": "equality forms", "source": "[[1, 2] == [1, 2], [1, 2] == 2, equal([1, 2], 2)]", "expected": [true, [false, true], false] },
+  { "name": "left-to-right locals", "source": "lets(base, 3, height, base + 5, base * height / 2)", "expected": 12 },
+  { "name": "nearest item and index", "source": "[[1, 2], [3]].map(let(outer, index, .map(. + outer)))", "expected": [[1, 2], [4]] },
+  { "name": "record projection", "source": "[{price: 5}, {price: 12}].filter(.price > 8).map(.price * 2)", "expected": [24] },
+  { "name": "aligned filter mask", "source": "filter([1, 2, 3], [true, false, true])", "expected": [1, 3] },
+  { "name": "empty quantifiers", "source": "[some([], true), every([], false), find([], true), findIndex([], true)]", "expected": [false, true, null, -1] },
+  { "name": "index distinction", "source": "[[1, 2][-1], at([1, 2], -1)]", "expected": [null, 2] },
+  { "name": "aggregate nulls", "source": "[sum([1, null, [2]]), count([null, 0, false, \"\"])]", "expected": [3, 3] },
+  { "name": "formula rounding", "source": "round(-1.5)", "expected": -1 },
+  { "name": "month end", "source": "dateAdd(parseDate(\"2024-01-31\"), 1, \"months\")", "expected": { "$type": "date", "start": "2024-02-29" } },
+  { "name": "date formatting", "source": "formatDate(parseDate(\"2023-07-10T17:35Z\"), \"MMMM D, YYYY [at] h:mm A\")", "expected": "July 10, 2023 at 5:35 PM" },
+  { "name": "regex captures", "source": "replace(\"ab ab\", \"(a)(b)\", \"$2$1\")", "expected": "ba ab" },
+  { "name": "chart rows", "source": "group([\"A\", \"B\", \"A\"], [2, 4, 6])", "expected": [{ "label": "A", "value": 8 }, { "label": "B", "value": 4 }] }
+]

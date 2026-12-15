@@ -1,0 +1,8 @@
+// MIT. Copyright (c) 2026 Knosh and Anana contributors.
+let counter = @import("./counter.ana")
+let again = @import("./counter.ana")
+let offset = 100
+let first = counter.next()
+let { next: increment } = again
+let second = increment()
+{ first: first, second: second, count: counter.count }

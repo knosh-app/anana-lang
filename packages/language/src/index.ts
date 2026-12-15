@@ -1,0 +1,17 @@
+export * from './snapshot/ananascript/types';
+export * from './snapshot/ananascript/source-set';
+export * from './snapshot/ananascript/language-service';
+export { analyzeScript, analyzeScriptForAuthoring } from './snapshot/ananascript/analyzer';
+export { parseScript, parseScriptResult, parseScriptForAuthoring, scriptKeywords } from './snapshot/ananascript/parser';
+export { formatScript } from './snapshot/ananascript/formatter';
+export { typeText } from './snapshot/ananascript/type-resolution';
+export { programExpressions, walkExpression } from './snapshot/ananascript/ast';
+export { hostCatalogue, formulaCatalogue, hostTypes } from './snapshot/ananascript/catalogue';
+export { builtinModules, builtinModuleSpecifiers } from './snapshot/ananascript/modules';
+export { sceneCatalogue, sceneUiCatalogue } from './snapshot/ananascript/scene-catalogue';
+export { sceneCatalogueVersion, nativeApiCatalogueVersion } from './snapshot/ananascript/catalogue-version';
+export { scenePreferenceTypes } from './snapshot/ananascript/authoring';
+export { extensionManifestSchema } from './snapshot/extensions';
+export { formulaFunctions } from './snapshot/formulas-functions';
+export { SemanticProject, type NamedSymbol, type Occurrence, type ParsedFile } from './project';
+export { formatDocument } from './formatting';

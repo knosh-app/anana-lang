@@ -1,0 +1,15 @@
+// MIT. Copyright (c) 2026 Knosh and Anana contributors.
+let math = @import("std.math")
+let { Money, Number } = @import("std.data")
+let large = Number("9007199254740993")
+{
+  sum: 0.1 + 0.2,
+  exact: large - Number("9007199254740992"),
+  rounded: math.round(-2.5),
+  amount: math.round(Money("-1.005")),
+  label: "{1}{2}",
+  zero: 0 is set,
+  flag: false is set,
+  record: {} is empty,
+  fallback: "" ?? "default"
+}

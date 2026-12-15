@@ -1,0 +1,39 @@
+{
+  "checks": {
+    "extension-host": {
+      "command": "zsh .groundwork/scripts/vscode-host.sh",
+      "expect": "The exact packaged VSIX activates in an isolated stock VS Code profile and its real bundled LSP serves editor operations, live diagnostics, file watching, and restart",
+      "kind": "ui",
+      "paths": ["packages/language/**", "packages/lsp/**", "packages/vscode/**", ".groundwork/scripts/vscode-host.sh", ".groundwork/scripts/vscode-host-runner.cjs"],
+      "covers": ["extension-host"],
+      "context": {
+        "hostPlatform": "macOS",
+        "editor": "/Applications/Visual Studio Code.app",
+        "fixture": "../anana-marketplace/extensions/release-radar",
+        "profile": "isolated .groundwork/tmp/vscode-final"
+      },
+      "artifacts": [
+        "origin.txt",
+        "install.log",
+        "vscode.log",
+        "results.json",
+        "highlight-top-light.png",
+        "highlight-top-dark.png",
+        "highlight-jsx-light.png",
+        "highlight-jsx-dark.png",
+        "completion-light.png",
+        "completion-dark.png",
+        "hover-light.png",
+        "hover-dark.png"
+      ]
+    }
+  },
+  "behaviours": {
+    "extension-host": {
+      "description": "The installed AnanaScript VS Code extension starts its bundled LSP and serves real editor interactions",
+      "entry": "zsh .groundwork/scripts/vscode-host.sh after packaging",
+      "paths": ["packages/vscode/**", "packages/lsp/**", ".groundwork/scripts/vscode-host*"],
+      "guide": ".groundwork/guides/distribution.md#actual-vs-code-host"
+    }
+  }
+}

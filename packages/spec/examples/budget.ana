@@ -1,0 +1,19 @@
+// MIT. Copyright (c) 2026 Knosh and Anana contributors.
+let { Money } = @import("std.data")
+let { command } = @import("core.triggers")
+let ui = @import("core.ui")
+component Amount(bind value: Money) {
+  <ui.MoneyField title="Spent" bind:value={value} commit="blur" />
+}
+scene Budget on command("Budget") {
+  state budget: Money = 5000 with persist
+  state spent: Money = 0 with persist
+  action reset() { spent = Money(0) }
+  view {
+    <ui.Panel title="Budget">
+      <ui.Metric label="Remaining" value="{budget - spent}" />
+      <Amount bind:value={spent} />
+      <ui.Actions><ui.Action title="Reset" on:press={reset} /></ui.Actions>
+    </ui.Panel>
+  }
+}

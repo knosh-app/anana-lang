@@ -1,0 +1,10 @@
+{
+  "name": "@anana/language",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": "./src/index.ts",
+  "dependencies": { "zod": "4.6.5" },
+  "scripts": { "sync": "bun scripts/sync.ts", "check:snapshot": "bun scripts/sync.ts --check" }
+}

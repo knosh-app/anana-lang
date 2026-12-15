@@ -1,0 +1,92 @@
+{
+  "Import module": {
+    "prefix": "import",
+    "body": ["let ${1:name} = @import(\"${2:std}\")"],
+    "description": "Import a built-in module or a relative .ana file"
+  },
+  "Import named exports": {
+    "prefix": "importn",
+    "body": ["let { ${2:member} } = @import(\"${1:core.ui}\")"],
+    "description": "Destructure named exports from a module"
+  },
+  "Export module": {
+    "prefix": "module",
+    "body": ["export module ${1:Name} {", "\t$0", "}"],
+    "description": "The single exported module of an imported file"
+  },
+  "Type": {
+    "prefix": "type",
+    "body": ["type ${1:Name} {", "\t${2:field}: ${3:Text}$0", "}"],
+    "description": "Record type declaration"
+  },
+  "Action": {
+    "prefix": "action",
+    "body": ["action ${1:name}(${2:value}: ${3:Text}): ${4:Text} {", "\t$0", "}"],
+    "description": "Action declaration"
+  },
+  "Automation": {
+    "prefix": "automation",
+    "body": ["automation ${1:name}() on ${2:command}(\"${3:Title}\") {", "\t$0", "}"],
+    "description": "Automation with a trigger"
+  },
+  "Scene": {
+    "prefix": "scene",
+    "body": [
+      "scene ${1:Name}() on command(\"${2:Title}\") {",
+      "\tstate ${3:search}: Text = \"\"",
+      "",
+      "\tview {",
+      "\t\t<List title=\"${2:Title}\" bind:search={${3:search}}>",
+      "\t\t\t$0",
+      "\t\t</List>",
+      "\t}",
+      "}"
+    ],
+    "description": "Scene with state and a view"
+  },
+  "Component": {
+    "prefix": "component",
+    "body": ["component ${1:Name}(${2:bind value}: ${3:Text}) {", "\t$0", "}"],
+    "description": "Reusable component"
+  },
+  "State": {
+    "prefix": "state",
+    "body": ["state ${1:name}: ${2:Text} = ${3:\"\"}"],
+    "description": "Scene state"
+  },
+  "Load": {
+    "prefix": "load",
+    "body": ["load ${1:name}: ${2:Type} = ${3:source}()"],
+    "description": "Read-only scene load"
+  },
+  "Scene hook": {
+    "prefix": "onmount",
+    "body": ["on ${1|mount,unmount,show,hide|} {", "\t$0", "}"],
+    "description": "Scene lifecycle hook"
+  },
+  "If": {
+    "prefix": "if",
+    "body": ["if ${1:condition} {", "\t$0", "}"],
+    "description": "If statement"
+  },
+  "If else": {
+    "prefix": "ifelse",
+    "body": ["if ${1:condition} {", "\t$2", "} else {", "\t$0", "}"],
+    "description": "If/else statement"
+  },
+  "For": {
+    "prefix": "for",
+    "body": ["for ${1:item} in ${2:items} {", "\t$0", "}"],
+    "description": "Loop over a list"
+  },
+  "Try catch": {
+    "prefix": "try",
+    "body": ["try {", "\t$1", "} catch ${2:problem} {", "\t$0", "}"],
+    "description": "Handle a failure"
+  },
+  "Element": {
+    "prefix": "el",
+    "body": ["<${1:Action} ${2:title}=\"${3}\" />"],
+    "description": "Markup element"
+  }
+}

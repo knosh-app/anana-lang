@@ -1,0 +1,36 @@
+(* Anana Formulas at the compatibility baseline in ../PROVENANCE.md.
+   MIT. Copyright (c) 2026 Knosh and Anana contributors.
+   Same EBNF notation as ananascript.ebnf. Trivia is skipped between tokens.
+   Registered function/arity, property-key and input-literal constraints apply
+   in addition to this grammar. No statement separator is accepted. *)
+
+formula = expression, eof ;
+expression = or_expression, [ "?", expression, ":", expression ] ;
+or_expression = and_expression, { ( "or" | "||" ), and_expression } ;
+and_expression = equality, { ( "and" | "&&" ), equality } ;
+equality = ordering, { ( "==" | "!=" | "===" | "!==" ), ordering } ;
+ordering = additive, { ( "<" | "<=" | ">" | ">=" ), additive } ;
+additive = multiplicative, { ( "+" | "-" ), multiplicative } ;
+multiplicative = power, { ( "*" | "/" | "%" ), power } ;
+power = ( "+" | "-" | "not" | "!" ), power
+      | postfix, [ ( "^" | "**" ), power ] ;
+postfix = primary, { "[", expression, "]"
+        | ".", member_name, [ "(", [ expressions ], ")" ] } ;
+primary = literal | reference | identifier
+        | function_name, "(", [ expressions ], ")"
+        | "(", expression, ")" | array | object | leading_item ;
+leading_item = ".", [ identifier, [ "(", [ expressions ], ")" ]
+             | "[", expression, "]" ] ;
+expressions = expression, { ",", expression } ;
+array = "[", [ expressions ], "]" ;
+object = "{", [ object_entry, { ",", object_entry }, [ "," ] ], "}" ;
+object_entry = object_key, ":", expression ;
+object_key = string | identifier | "true" | "false" | "null" | "and" | "or" | "not" ;
+function_name = identifier | "and" | "or" | "not" ;
+member_name = identifier | "and" | "or" | "not" ;
+literal = number | string | "true" | "false" | "null" ;
+identifier = ? ASCII letter or underscore, then ASCII letters/digits/underscores; excludes literal/operator words ? ;
+number = ? decimal digits with optional fraction/exponent, or leading-dot fraction; no underscores ? ;
+string = ? single/double quoted Text with JSON-like escapes including four-digit Unicode escapes ? ;
+reference = ? $workspace.page with optional dot field or JSON-double-quoted bracket field ? ;
+eof = ? end of source ? ;

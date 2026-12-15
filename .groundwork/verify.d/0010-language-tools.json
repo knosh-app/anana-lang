@@ -1,0 +1,69 @@
+{
+  "checks": {
+    "snapshot-integrity": {
+      "command": "bun packages/language/scripts/sync.ts --verify",
+      "expect": "Every extracted snapshot file and the authoring patch match their recorded SHA-256 hashes",
+      "kind": "constraint",
+      "paths": ["packages/language/src/snapshot/**", "packages/language/provenance.json", "packages/language/patches/**", "packages/language/scripts/sync.ts"],
+      "covers": ["snapshot-integrity"]
+    },
+    "semantic-authoring": {
+      "command": "bun test packages/language/test/project.test.ts",
+      "expect": "Selected lexical navigation, rename, recovery completion, diagnostics, hover, signatures, and formatting cases behave as asserted",
+      "paths": ["packages/language/**", "tsconfig.json", "bun.lock"],
+      "covers": ["semantic-authoring"]
+    },
+    "project-discovery": {
+      "command": "bun test packages/lsp/test/workspace.test.ts",
+      "expect": "Extension manifests isolate .ana projects and workspace overlays and disk changes are reflected correctly",
+      "paths": ["packages/language/**", "packages/lsp/src/workspace.ts", "packages/lsp/test/workspace.test.ts"],
+      "covers": ["project-discovery"]
+    },
+    "lsp-protocol": {
+      "command": "bun packages/lsp/scripts/stdio-check.ts",
+      "expect": "The bundled Node server handles authoring requests, changed-document and filesystem diagnostics, UTF-16 ranges, and shutdown over real stdio, and initializes over Node IPC",
+      "kind": "workflow",
+      "paths": ["packages/language/**", "packages/lsp/**", "scripts/build.ts", "bun.lock"],
+      "covers": ["lsp-protocol"],
+      "artifacts": ["lsp-journey.json"]
+    },
+    "grammar-tokenization": {
+      "command": "bun test packages/vscode/test/grammar.test.ts",
+      "expect": "The real TextMate tokenizer produces the asserted AnanaScript token scopes and finishes marketplace fixtures in root scope",
+      "paths": ["packages/vscode/syntaxes/**", "packages/vscode/test/**", "packages/vscode/package.json", "bun.lock"],
+      "covers": ["grammar-tokenization"]
+    }
+  },
+  "behaviours": {
+    "snapshot-integrity": {
+      "description": "The extracted snapshot and recorded authoring patch retain their declared content hashes",
+      "entry": "bun packages/language/scripts/sync.ts --verify",
+      "paths": ["packages/language/src/snapshot/**", "packages/language/provenance.json", "packages/language/patches/**"],
+      "guide": ".groundwork/guides/language-tools.md#snapshot-integrity"
+    },
+    "semantic-authoring": {
+      "description": "The semantic engine provides lexical navigation and authoring operations for AnanaScript",
+      "entry": "SemanticProject, analyzeDocument, and formatDocument",
+      "paths": ["packages/language/**"],
+      "guide": ".groundwork/guides/language-tools.md#semantic-authoring"
+    },
+    "project-discovery": {
+      "description": "Each nearest valid extension manifest defines an isolated main.ana project with live document overlays",
+      "entry": "Workspace.configure, Workspace.forURI, Workspace.open, Workspace.close, and Workspace.invalidate",
+      "paths": ["packages/lsp/src/workspace.ts"],
+      "guide": ".groundwork/guides/language-tools.md#project-discovery"
+    },
+    "lsp-protocol": {
+      "description": "AnanaScript authoring operations and live document diagnostics work across the bundled LSP transport",
+      "entry": "Node packages/lsp/dist/server.cjs --stdio and --node-ipc",
+      "paths": ["packages/lsp/**", "packages/language/**"],
+      "guide": ".groundwork/guides/language-tools.md#protocol-review"
+    },
+    "grammar-tokenization": {
+      "description": "The AnanaScript TextMate grammar assigns scopes to supported syntax",
+      "entry": "vscode-textmate Registry.loadGrammar and IGrammar.tokenizeLine",
+      "paths": ["packages/vscode/syntaxes/**", "packages/vscode/test/**"],
+      "guide": ".groundwork/guides/language-tools.md#grammar-tokenization"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@anana/spec",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "generate": "bun scripts/reference.ts",
+    "check": "bun scripts/check.ts"
+  },
+  "dependencies": {
+    "@anana/language": "workspace:*"
+  }
+}

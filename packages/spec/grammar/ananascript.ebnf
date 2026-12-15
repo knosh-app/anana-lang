@@ -1,0 +1,125 @@
+(* AnanaScript 2. MIT. Copyright (c) 2026 Knosh and Anana contributors.
+   EBNF: = defines; , concatenates; | selects; [] optional; {} repeats;
+   quoted text is terminal; ? ... ? is a lexical/prose terminal.
+   Newline insertion, identifier contexts, source-set resolution, type/effect
+   restrictions and markup slot validation are specified in ../ananascript.md
+   and ../scenes.md. Legacy forms accepted only to diagnose are excluded. *)
+
+program = { separator }, { top_item, { separator } }, eof ;
+top_item = declaration | module_declaration | statement ;
+declaration = type_declaration | action_declaration | automation_declaration
+            | scene_declaration | component_declaration ;
+module_declaration = [ "export" ], "module", identifier, "{",
+                     { separator }, { module_item, { separator } }, "}" ;
+module_item = declaration | module_declaration | let_statement ;
+(* export is only top-level; each imported file has exactly one exported module. *)
+
+type_declaration = "type", identifier,
+                   ( "{", { separator }, [ fields ], "}" | "=", type_expression ) ;
+fields = parameter, { field_separator, parameter }, [ field_separator ] ;
+field_separator = "," | separator, { separator } ;
+parameter = identifier, ":", type_expression, [ "=", expression ] ;
+parameters = parameter, { ",", parameter }, [ "," ] ;
+action_declaration = "action", identifier, "(", [ parameters ], ")",
+                     [ ":", type_expression ], block ;
+automation_declaration = "automation", identifier, [ "(", [ parameters ], ")" ],
+                         [ "with", "activation", "(", [ arguments ], ")" ],
+                         "on", expression, [ "where", expression ], block ;
+
+scene_declaration = "scene", identifier, [ "(", [ parameters ], ")" ],
+                    [ "on", expression ], "{", { separator },
+                    { scene_item, { separator } }, "}" ;
+scene_item = state_declaration | load_declaration | action_declaration
+           | type_declaration | scene_hook | "view", block ;
+state_declaration = "state", identifier, ":", type_expression,
+                    [ "=", expression ], [ modifiers ] ;
+load_declaration = "load", identifier, [ ":", type_expression ],
+                   "=", expression, [ modifiers ] ;
+modifiers = "with", modifier, { ",", modifier } ;
+modifier = identifier, [ "(", [ arguments ], ")" ] ;
+scene_hook = "on", ( "mount" | "unmount" | "show" | "hide"
+           | "every", "(", expression, ")" ), block ;
+component_declaration = "component", identifier, "(", [ component_parameters ], ")",
+                        [ "accepts", "children", ":", type_expression ], block ;
+component_parameters = component_parameter, { ",", component_parameter }, [ "," ] ;
+component_parameter = [ "bind" | "on" ], parameter ;
+
+block = "{", { separator }, { statement, { separator } }, "}" ;
+statement = let_statement | if_expression | for_statement | repeat_statement
+          | try_statement | retry_statement | wait_expression
+          | "return", [ expression ] | "fail", expression
+          | "stop" | "skip" | "break"
+          | expression, [ "=", expression ] ;
+(* An assignment's left expression must be a writable identifier/member place. *)
+let_statement = "let", ( identifier, [ ":", type_expression ]
+              | "{", [ object_bindings ], "}" ), "=", expression ;
+object_bindings = object_binding, { ",", object_binding }, [ "," ] ;
+object_binding = identifier, [ ":", identifier ] ;
+for_statement = "for", identifier, [ ",", identifier ], "in", expression, block ;
+repeat_statement = "repeat", expression, block ;
+try_statement = "try", block, "catch", [ identifier ], block ;
+retry_statement = "retry", "(", [ arguments ], ")", block ;
+wait_expression = "wait", [ "until" | "for", [ "all" | "any" ] ],
+                  expression, [ "up", "to", expression ] ;
+if_expression = "if", expression, block, [ "else", ( if_expression | block ) ] ;
+(* In header position the block's opening brace is not a typed-record suffix.
+   Parentheses can force an expression containing a typed record there. *)
+
+expression = or_expression ;
+or_expression = and_expression, { "or", and_expression } ;
+and_expression = not_expression, { "and", not_expression } ;
+not_expression = "not", not_expression | comparison ;
+comparison = coalescing, [ comparison_operator, coalescing
+           | "is", [ "not" ], ( "empty" | "set" | type_atom ) ] ;
+comparison_operator = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+coalescing = additive, { "??", additive } ;
+additive = multiplicative, { ( "+" | "-" ), multiplicative } ;
+multiplicative = unary, { ( "*" | "/" | "%" ), unary } ;
+unary = ( "+" | "-" ), unary | postfix ;
+postfix = primary, { "(", [ arguments ], ")"
+        | ( "." | "?." ), identifier
+        | "[", expression, "]" } ;
+primary = literal | reference | identifier | import_expression | list | record
+        | identifier, record | "(", expression, ")" | leading_item
+        | lambda | if_expression | async_expression | wait_expression | element ;
+leading_item = ".", [ identifier | "[", expression, "]" ] ;
+import_expression = "@", "import", "(", import_string, ")" ;
+list = "[", [ expression, { ",", expression }, [ "," ] ], "]" ;
+record = "{", { separator }, [ record_fields ], "}" ;
+record_fields = record_field, { field_separator, record_field }, [ field_separator ] ;
+record_field = identifier, ":", expression ;
+arguments = argument, { ",", argument }, [ "," ] ;
+argument = [ identifier, ":" ], expression ;
+lambda = ( identifier | "(", [ lambda_parameters ], ")" ), "=>", ( block | expression ) ;
+lambda_parameters = lambda_parameter, { ",", lambda_parameter } ;
+lambda_parameter = identifier, [ ":", type_expression ] ;
+async_expression = "async", ( block | postfix ) ;
+
+type_expression = type_atom, { "|", type_atom } ;
+type_atom = ( qualified_name, [ "<", type_expression, { ",", type_expression }, ">" ]
+          | string | number | "true" | "false"
+          | "{", { separator }, [ fields ], "}"
+          | "(", [ type_expression, { ",", type_expression } ], ")",
+            [ "=>", type_expression ] ), [ "?" ] ;
+qualified_name = identifier, { ".", identifier } ;
+
+element = "<", qualified_name, { attribute },
+          ( "/>" | ">", { child }, "</", qualified_name, ">" )
+        | "<>", { child }, "</>" ;
+attribute = identifier, [ "=", attribute_value ]
+          | ( "bind" | "on" ), ":", identifier, "=", "{", expression, "}" ;
+attribute_value = string | "{", expression, "}" ;
+child = element | markup_text | "{", expression, "}" ;
+(* Opening/closing qualified names must match; whitespace is permitted between
+   tag tokens. Text/embedded child meaning is catalogue-dependent. *)
+
+literal = number | string | time | "true" | "false" | "empty" ;
+identifier = ? ASCII letter or underscore, then ASCII letters/digits/underscores ? ;
+number = ? decimal script token with between-digit underscores and optional exponent; see lexical rules ? ;
+time = ? two decimal hour digits, colon, two minute digits in operand context ? ;
+string = ? single/double quoted script Text with escapes and brace interpolation ? ;
+import_string = ? quoted literal module specifier without interpolation ? ;
+reference = ? $workspace.page with optional dot field or JSON-double-quoted bracket field ? ;
+markup_text = ? tag-mode text; doubled braces are literal; newline whitespace normalization applies ? ;
+separator = ";" | ? newline separator inserted by the script lexer ? ;
+eof = ? end of source ? ;

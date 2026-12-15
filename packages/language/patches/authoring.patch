@@ -1,0 +1,421 @@
+--- a/packages/language/src/snapshot/ananascript/language-service.ts
++++ b/packages/language/src/snapshot/ananascript/language-service.ts
+@@ -8,8 +8,6 @@
+ import { resolveType, typeText } from './ast';
+ import {
+   entrySource,
+-  resolveCallee,
+-  resolveSymbol,
+   scriptModuleGraph,
+   adoptModuleGraph,
+ } from './authoring';
+@@ -23,7 +21,7 @@
+ } from './module-linking';
+ import {
+   parseScriptForAuthoring,
+-  parseScriptResult,
++  locateSource,
+   scriptKeywords,
+   type ScriptToken,
+ } from './parser';
+@@ -78,6 +76,9 @@
+   activeParameter: number;
+ }
+ export interface ScriptDocument {
++  readonly program: ScriptProgram;
++  readonly facts: SemanticFacts;
++  readonly parsed: ReturnType<typeof parseScriptForAuthoring>;
+   diagnostics: Diagnostic[];
+   completionAt(offset: number): ScriptCompletion[];
+   hoverAt(offset: number): ScriptHover | undefined;
+@@ -167,15 +168,6 @@
+   return `${up ? '../'.repeat(up) : './'}${target.slice(shared).join('/')}`;
+ };
+ 
+-/** Imported-file diagnostics keep their path; they cannot be located in the entry editor. */
+-function entryDiagnostics(items: Diagnostic[], entry: string): Diagnostic[] {
+-  return items.map((item) =>
+-    !item.path || item.path === entry
+-      ? item
+-      : { ...item, message: `${item.path}: ${item.message}`, from: 0, to: 0, line: 1, column: 1 },
+-  );
+-}
+-
+ function sourceSetOf(source: ScriptSourceInput): ScriptSourceSet | undefined {
+   try {
+     return normalizeScriptSource(source);
+@@ -184,20 +176,21 @@
+   }
+ }
+ 
+-/** The recovering entry parse, linked to the other files' parses so imports resolve. */
++/** Recover every overlay, retaining its path before linking the shared module graph. */
+ function linkedProgram(entryProgram: ScriptProgram, sources: ScriptSourceSet | undefined) {
+-  if (!sources || Object.keys(sources.files).length < 2) return entryProgram;
+-  try {
+-    const files = { ...parseScriptResult(sources).program.files, [sources.entry]: entryProgram };
+-    return { ...entryProgram, sourceSet: sources, files };
+-  } catch {
+-    return entryProgram;
++  if (!sources) return entryProgram;
++  const files: Record<string, ScriptProgram> = {};
++  for (const [path, source] of Object.entries(sources.files)) {
++    const program = path === sources.entry ? entryProgram : parseScriptForAuthoring(source).program;
++    locateSource(program, path);
++    files[path] = program;
+   }
++  return { ...entryProgram, sourceSet: sources, files };
+ }
+ 
+ /**
+- * Analyze once per source revision. Only the entry file is edited; a source set supplies its
+- * other files for import resolution. Queries are static and return worker-serializable data.
++ * Analyze once per queried file and source revision. All source files use parser recovery.
++ * Query offsets belong to the selected entry; diagnostics retain their own paths and offsets.
+  */
+ export function analyzeDocument(
+   source: ScriptSourceInput,
+@@ -210,10 +203,10 @@
+   readonly diagnostics: Diagnostic[];
+   private readonly source: string;
+   private readonly sources?: ScriptSourceSet;
+-  private readonly parsed: ReturnType<typeof parseScriptForAuthoring>;
+-  private readonly program: ScriptProgram;
++  readonly parsed: ReturnType<typeof parseScriptForAuthoring>;
++  readonly program: ScriptProgram;
+   private readonly graph?: ScriptModuleGraph;
+-  private readonly facts: SemanticFacts;
++  readonly facts: SemanticFacts;
+   private readonly expressions: ExpressionFact[];
+   private readonly functions: CallableSignature[];
+ 
+@@ -221,7 +214,7 @@
+     this.source = entrySource(input);
+     this.sources = sourceSetOf(input);
+     const entry = this.sources?.entry ?? 'main.ana';
+-    this.diagnostics = entryDiagnostics(analyzeScript(input, options).diagnostics, entry);
++    this.diagnostics = analyzeScript(input, options).diagnostics;
+     this.parsed = parseScriptForAuthoring(this.source);
+     this.program = linkedProgram(this.parsed.program, this.sources);
+     this.facts = analyzeScriptForAuthoring(this.program, options);
+@@ -229,7 +222,7 @@
+     this.graph = this.facts.graph
+       ? adoptModuleGraph(this.facts.graph)
+       : scriptModuleGraph(this.program);
+-    this.expressions = [...this.facts.expressions.values()];
++    this.expressions = [...this.facts.expressions.values()].filter((fact) => (fact.node.path ?? entry) === entry);
+     // Only user declarations are ambient; built-ins arrive through imports.
+     const sceneFunctions: CallableSignature[] = this.parsed.program.declarations.flatMap(
+       (declaration) => {
+@@ -306,8 +299,11 @@
+ 
+     const result = [...choices];
+     for (const [name, binding] of scope?.bindings ?? []) {
+-      // Declarations are offered once, as callables with their signatures.
+-      if (this.isDeclaration(name, binding.type)) continue;
++      const imported = binding.type.moduleExport ? this.graph?.symbol(binding.type.moduleExport) : undefined;
++      if (imported?.signatures?.length) {
++        result.push(this.exportCompletion(name, imported, range));
++        continue;
++      }
+       result.push(
+         this.valueCompletion(name, binding.kind ?? 'variable', binding.type, range, expected),
+       );
+@@ -342,7 +338,8 @@
+         });
+       }
+     }
+-    result.push(...this.callableCompletions(this.functions, 'function', range));
++    const visibleFunctions = this.functions.filter((item) => scope?.bindings.has(item.name));
++    result.push(...this.callableCompletions(visibleFunctions, 'function', range));
+     const words = this.keywordsAt(offset, scope, !!call);
+     // @import is an expression; offer it only where an ordinary value can start.
+     if (words.includes('not'))
+@@ -428,6 +425,7 @@
+     }
+     const declaration = this.facts.declarations.find(
+       (entry) =>
++        (entry.range.path ?? this.sources?.entry ?? 'main.ana') === (this.sources?.entry ?? 'main.ana') &&
+         entry.name === token.text &&
+         contains(entry.range, token.from) &&
+         this.declarationName(entry.range, entry.name)?.from === token.from,
+@@ -451,7 +449,7 @@
+       (fact) => fact.node.kind === 'call' && this.callNameToken(fact.node)?.from === token.from,
+     );
+     if (call?.node.kind === 'call') {
+-      const symbol = resolveCallee(this.program, call.node);
++      const symbol = this.callSymbol(call.node);
+       if (symbol) return { range, contents: this.symbolContents(token.text, symbol) };
+       if (call.signatures?.length)
+         return {
+@@ -562,7 +560,8 @@
+     if (attribute && offset > attribute.value.from) return;
+     if (!/\s(?:[A-Za-z_][\w:]*)?$/.test(between) || between.includes('>')) return;
+     const definition = sceneCatalogue[this.tagTarget(node) ?? ''];
+-    const composite = this.parsed.program.declarations.find(
++    const tagSymbol = node.resolvedTag ? this.graph?.symbol(node.resolvedTag) : undefined;
++    const composite = tagSymbol && isSourceModuleSymbol(tagSymbol) ? tagSymbol.declaration : this.parsed.program.declarations.find(
+       (declaration) => declaration.kind === 'component' && declaration.name === tagName,
+     );
+     const fields: [string, ScriptType][] = [['key', type('Union', type('Text'), type('Number'))]];
+@@ -702,8 +701,9 @@
+       .sort((a, b) => width(a.node) - width(b.node))[0];
+   }
+   private scopeAt(offset: number): ScopeFact | undefined {
++    const entry = this.sources?.entry ?? 'main.ana';
+     return [...this.facts.scopes, ...this.expressions.map((fact) => fact.scope)]
+-      .filter((scope) => contains(scope, offset))
++      .filter((scope) => (scope.path ?? entry) === entry && contains(scope, offset))
+       .sort((a, b) => width(a) - width(b))[0];
+   }
+   private declarationName(range: SourceRange, name: string) {
+@@ -761,21 +761,20 @@
+     return this.unique(result);
+   }
+ 
+-  /** A scope binding that is a declared action/scene/component, not a value or local lambda. */
+-  private isDeclaration(name: string, value: ScriptType) {
+-    const symbol = value.moduleExport
+-      ? this.graph?.symbol(value.moduleExport)
+-      : value.name === 'Action'
+-        ? this.graph?.entry.bindings.get(name)
+-        : undefined;
+-    return !!symbol && isSourceModuleSymbol(symbol) && !!symbol.declaration && symbol.name === name;
+-  }
+-  /** Semantic identity of an expression: the engine graph first, then the analyzed type. */
++  /** Prefer the inferred identity; graph fallback uses the actual lexical bindings. */
+   private symbolOf(node: Expression): ModuleSymbol | undefined {
+-    const resolved = resolveSymbol(this.program, node);
+-    if (resolved) return resolved;
+     const id = this.facts.expressions.get(node)?.type.moduleExport;
+-    return id ? this.graph?.symbol(id) : undefined;
++    if (id) return this.graph?.symbol(id);
++    if (!this.graph) return;
++    const scope = this.scopeAt(node.from);
++    const locals = new Map([...scope?.bindings ?? []].map(([name, binding]) => [name, binding.type.moduleExport ? this.graph?.symbol(binding.type.moduleExport) : undefined]));
++    const path = node.path ?? this.sources?.entry ?? 'main.ana';
++    return this.graph.expression(node, this.graph.scopeAt({ ...node, path }), locals);
++  }
++  private callSymbol(node: Extract<Expression, { kind: 'call' }>): ModuleSymbol | undefined {
++    if (node.moduleExport) return this.graph?.symbol(node.moduleExport);
++    const callee = node.callee ?? { kind: 'variable' as const, name: node.name, from: node.from, to: node.from + node.name.length, path: node.path };
++    return this.symbolOf(callee);
+   }
+   /** Exports of a module-valued receiver, or undefined for ordinary values. */
+   private exportsOf(value: ScriptType, node?: Expression): [string, ModuleSymbol][] | undefined {
+@@ -860,7 +859,7 @@
+         key: { kind: 'literal', value: key, format: 'text', ...node.tagRange },
+         ...node.tagRange,
+       };
+-    const symbol = resolveSymbol(this.program, expression);
++    const symbol = this.symbolOf(expression);
+     if (!symbol || isSourceModuleSymbol(symbol) || symbol.kind !== 'tag') return;
+     return symbol.target;
+   }
+@@ -921,6 +920,7 @@
+       .filter(
+         (step): step is Extract<Step, { kind: 'bind' }> =>
+           step.kind === 'bind' &&
++          (step.path ?? this.sources?.entry ?? 'main.ana') === (this.sources?.entry ?? 'main.ana') &&
+           !!step.bindings &&
+           step.from <= offset &&
+           offset <= step.value.from,
+@@ -1013,13 +1013,16 @@
+     });
+   }
+   private typeCompletions(range: SourceRange, descriptorsOnly = false): ScriptCompletion[] {
+-    // Graph-qualified type IDs are identities, not names an author can type.
+-    const authored = [...this.facts.types.keys()].filter((name) => /^[A-Za-z_]\w*$/.test(name));
+-    let names = [...new Set([...builtinTypes, ...authored])];
+-    if (descriptorsOnly)
+-      names = this.parsed.program.declarations
+-        .filter((declaration) => declaration.kind === 'thing')
+-        .map((declaration) => declaration.name);
++    const scope = this.scopeAt(range.from);
++    const authored = [...(scope?.bindings ?? [])].filter(([, binding]) => binding.type.name === 'Schema').map(([name]) => name);
++    const module = this.graph?.scopeAt({ ...range, path: this.sources?.entry });
++    for (let current = module; current; current = current.outer) {
++      for (const [name, symbol] of current.bindings) {
++        if (this.graph?.resolve(symbol).kind === 'type') authored.push(name);
++      }
++    }
++    const intrinsic = descriptorsOnly ? [] : builtinTypes;
++    const names = [...new Set([...intrinsic, ...authored])];
+     return names.map((name): ScriptCompletion => ({
+       label: name,
+       kind: 'type',
+@@ -1121,7 +1124,7 @@
+   }
+   /** Resolved callees keep canonical parameter names; Action-typed fallbacks are a last resort. */
+   private callSignatures(fact: ExpressionFact, node: Extract<Expression, { kind: 'call' }>) {
+-    const symbol = resolveCallee(this.program, node);
++    const symbol = this.callSymbol(node);
+     const resolved = symbol && this.graph ? this.graph.resolve(symbol) : symbol;
+     if (resolved?.signatures?.length) return this.signaturesOf(node.name, resolved);
+     return fact.signatures ?? this.functions.filter((entry) => entry.name === node.name);
+@@ -1175,7 +1178,7 @@
+       return scope?.scene ? ['persist', 'debounce', 'cache'] : ['activation'];
+     if (inCall) return ['if', 'not'];
+     const step = this.facts.statements
+-      .filter((step) => contains(step, offset))
++      .filter((step) => (step.path ?? this.sources?.entry ?? 'main.ana') === (this.sources?.entry ?? 'main.ana') && contains(step, offset))
+       .sort((a, b) => width(a) - width(b))[0];
+     const inValue =
+       step &&
+--- a/packages/language/src/snapshot/ananascript/analyzer.ts
++++ b/packages/language/src/snapshot/ananascript/analyzer.ts
+@@ -54,6 +54,8 @@
+ const text = type('Text');
+ const empty = type('Empty');
+ interface Binding {
++  /** Authoring-only lexical declaration identity; preserved through narrowed scopes. */
++  origin?: SourceRange;
+   type: ScriptType;
+   mutable: boolean;
+   kind?: 'variable' | 'parameter';
+@@ -420,7 +422,7 @@
+         const definitions = thingTypes({ ...this.program, declarations: [item] });
+         for (const [name, value] of definitions) this.types.set(name, value);
+         const symbol = this.graph.declarationSymbols.get(item)!;
+-        scope.bindings.set(item.name, { type: this.moduleType(symbol), mutable: false });
++        scope.bindings.set(item.name, { type: this.moduleType(symbol), mutable: false, origin: item });
+       }
+       if (item.kind === 'action')
+         this.actions.set(item.name, {
+@@ -478,6 +480,7 @@
+         this.checkSceneEffects([parameter.default], scope);
+       }
+       scope.bindings.set(parameter.name, {
++        origin: parameter,
+         type: value,
+         mutable: false,
+         storage: 'parameter',
+@@ -531,7 +534,7 @@
+         summaryRoots.push(item.initial);
+       }
+       this.checkModifiers(item.modifiers, ['persist'], scope);
+-      scope.bindings.set(item.name, { type: value, mutable: true, storage: 'state' });
++      scope.bindings.set(item.name, { type: value, mutable: true, storage: 'state', origin: item });
+       this.facts?.declarations.push({
+         name: item.name,
+         type: value,
+@@ -551,6 +554,7 @@
+         if (item.type) this.noteDeclaredType(item.type);
+         const value = item.type ? this.resolve(item.type) : anyType;
+         scope.bindings.set(item.name, {
++          origin: item,
+           type: type('Load', value),
+           mutable: false,
+           storage: 'load',
+@@ -584,6 +588,7 @@
+         const summary = this.checkSceneEffects([item.value], local);
+         this.checkModifiers(item.modifiers, ['debounce', 'cache'], scope);
+         scope.bindings.set(item.name, {
++          origin: item,
+           type: type('Load', value),
+           mutable: false,
+           storage: 'load',
+@@ -617,6 +622,7 @@
+         );
+         summaryRoots.push({ kind: 'variable', name: item.name, from: item.from, to: item.to });
+         scope.bindings.set(item.name, {
++          origin: item,
+           type: this.actionType(item.name),
+           mutable: false,
+           storage: 'handler',
+@@ -734,6 +740,7 @@
+         );
+       if (parameter.default) this.expression(parameter.default, value, scope);
+       scope.bindings.set(parameter.name, {
++        origin: parameter,
+         type: value,
+         mutable: false,
+         kind: 'parameter',
+@@ -1439,7 +1446,7 @@
+       this.noteDeclaredType(parameter.type);
+       const value = this.resolve(parameter.type);
+       if (parameter.default) this.expression(parameter.default, value, local);
+-      local.bindings.set(parameter.name, { type: value, mutable: true, kind: 'parameter' });
++      local.bindings.set(parameter.name, { type: value, mutable: true, kind: 'parameter', origin: parameter });
+       this.facts?.declarations.push({
+         name: parameter.name,
+         type: value,
+@@ -1486,7 +1493,7 @@
+     for (const parameter of parameters) {
+       this.noteDeclaredType(parameter.type);
+       const value = this.resolve(parameter.type);
+-      scope.bindings.set(parameter.name, { type: value, mutable: true, kind: 'parameter' });
++      scope.bindings.set(parameter.name, { type: value, mutable: true, kind: 'parameter', origin: parameter });
+       this.facts?.declarations.push({
+         name: parameter.name,
+         type: value,
+@@ -1567,7 +1574,7 @@
+             step.value.kind === 'variable' || step.value.kind === 'member'
+               ? this.resolvedActions.get(step.value)
+               : undefined;
+-          scope.bindings.set(binding.name, { type: selected, mutable: true, declaration });
++          scope.bindings.set(binding.name, { type: selected, mutable: true, declaration, origin: binding });
+           const symbol = scope.module.bindings.get(binding.name);
+           if (symbol?.initializer === step.value) {
+             symbol.type = selected;
+@@ -1913,8 +1920,9 @@
+         local.inLoop = true;
+         const item =
+           collection.name === 'List' ? this.unwrap(collection.args?.[0] ?? anyType) : anyType;
+-        local.bindings.set(node.names[0]!, { type: item, mutable: false });
+-        if (node.names[1]) local.bindings.set(node.names[1], { type: numberType, mutable: false });
++        const origin = { from: node.from, to: node.collection.from, path: node.path };
++        local.bindings.set(node.names[0]!, { type: item, mutable: false, origin });
++        if (node.names[1]) local.bindings.set(node.names[1], { type: numberType, mutable: false, origin });
+         for (const [index, name] of node.names.entries()) {
+           const value = index === 0 ? item : numberType;
+           this.facts?.declarations.push({
+@@ -1940,6 +1948,7 @@
+         const local = this.child(scope);
+         if (node.name)
+           local.bindings.set(node.name, {
++            origin: { from: node.body.to, to: node.handler.from, path: node.path },
+             type: {
+               name: 'Problem',
+               fields: { code: text, message: text, step: text, details: type('Record') },
+@@ -2011,6 +2020,7 @@
+           if (this.facts && index > 0 && !parameter.type) parameterType = numberType;
+           if (this.facts) parameterType = this.resolve(parameterType);
+           local.bindings.set(parameter.name, {
++            origin: { ...parameter, path: node.path },
+             type: parameterType,
+             mutable: false,
+             kind: 'parameter',
+@@ -2884,7 +2894,7 @@
+         bindings.set(name, binding);
+     for (const [name, symbol] of module.bindings) {
+       const value = this.moduleType(symbol);
+-      bindings.set(name, { type: value, mutable: !!symbol.initializer });
++      bindings.set(name, { type: value, mutable: !!symbol.initializer, origin: symbol.range });
+     }
+     return { bindings, inLoop: false, execution, module };
+   }
+--- a/packages/language/src/snapshot/ananascript/parser.ts
++++ b/packages/language/src/snapshot/ananascript/parser.ts
+@@ -2266,7 +2266,7 @@
+   }
+ }
+ 
+-function locateSource(value: unknown, path: string): void {
++export function locateSource(value: unknown, path: string): void {
+   if (!value || typeof value !== 'object') return;
+   const record = value as Record<string, unknown>;
+   if (typeof record.from === 'number' && typeof record.to === 'number') record.path = path;
+--- a/packages/language/src/snapshot/ananascript/module-linking.ts
++++ b/packages/language/src/snapshot/ananascript/module-linking.ts
+@@ -118,6 +118,10 @@
+     const add = (symbol: SourceModuleSymbol) => {
+       if (scope.bindings.has(symbol.name)) {
+         const source = this.sources.files[path]!;
++        if (this.options.recover) {
++          this.diagnostics.push(diagnostic(source, 'duplicate_declaration', `${symbol.name} is already declared in this scope.`, { ...symbol.range, path }));
++          return;
++        }
+         throw new ScriptError([
+           diagnostic(
+             source,

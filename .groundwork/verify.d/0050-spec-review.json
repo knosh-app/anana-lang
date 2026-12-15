@@ -1,0 +1,12 @@
+{
+  "checks": {
+    "spec-source-review": {
+      "command": "if [ ! -s .groundwork/tmp/spec-review.md ] || [ ! -s .groundwork/tmp/spec-review-result.json ]; then echo 'Independent specification review evidence is not ready.'; exit 2; fi\nbun .groundwork/scripts/spec-review.ts",
+      "expect": "Retain the independent judge's source review and its explicit full-specifications review observation",
+      "kind": "agent",
+      "paths": ["packages/spec/**", "packages/language/**", ".groundwork/scripts/spec-review.ts"],
+      "artifacts": ["spec-review.md"],
+      "result": "spec-review-result.json"
+    }
+  }
+}
